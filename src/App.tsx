@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Sidebar } from "./components/Sidebar";
 import { Topbar } from "./components/Topbar";
+import { FolderPickerHost } from "./components/FolderPickerHost";
 import { CreatePage } from "./pages/CreatePage";
 import { LibraryPage } from "./pages/LibraryPage";
 import { QueuePage } from "./pages/QueuePage";
@@ -72,5 +73,29 @@ export default function App() {
     setPage("queue");
   }
 
-  return <div className="app-shell"><Sidebar page={page} onPageChange={setPage} jobs={jobs} songyueOnline={health.songyue} /><main><Topbar title={titles[page]} health={health} />{page === "create" && <CreatePage settings={settings} onJobsCreated={addJobs} onOpenSettings={() => setPage("settings")} />}{page === "queue" && <QueuePage jobs={jobs} />}{page === "library" && <LibraryPage />}{page === "settings" && <SettingsPage settings={settings} onChange={setSettings} />}</main></div>;
+  async function refreshJobs() {
+    try {
+      setJobs((await api.getJobs()).jobs);
+    } catch {
+      // The next scheduled poll will pick this back up.
+    }
+  }
+
+  async function cancelJob(id: string) {
+    try {
+      await api.cancelJob(id);
+    } finally {
+      void refreshJobs();
+    }
+  }
+
+  async function retryJob(id: string) {
+    try {
+      await api.retryJob(id);
+    } finally {
+      void refreshJobs();
+    }
+  }
+
+  return <div className="app-shell"><Sidebar page={page} onPageChange={setPage} jobs={jobs} songyueOnline={health.songyue} /><main><Topbar title={titles[page]} health={health} />{page === "create" && <CreatePage settings={settings} onJobsCreated={addJobs} onOpenSettings={() => setPage("settings")} />}{page === "queue" && <QueuePage jobs={jobs} onCancel={cancelJob} onRetry={retryJob} />}{page === "library" && <LibraryPage />}{page === "settings" && <SettingsPage settings={settings} onChange={setSettings} />}</main><FolderPickerHost /></div>;
 }

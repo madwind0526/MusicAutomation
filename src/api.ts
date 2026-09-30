@@ -1,5 +1,6 @@
 import type {
   AppSettings,
+  FolderListing,
   GenerationJob,
   GenerationRequest,
   Library,
@@ -60,6 +61,10 @@ export const api = {
       body: JSON.stringify(payload),
     }),
   getJobs: () => request<{ jobs: GenerationJob[] }>("/jobs"),
+  cancelJob: (id: string) => request<{ job: GenerationJob }>(`/jobs/${encodeURIComponent(id)}/cancel`, { method: "POST" }),
+  retryJob: (id: string) => request<{ job: GenerationJob }>(`/jobs/${encodeURIComponent(id)}/retry`, { method: "POST" }),
+  browseFolder: (path?: string) =>
+    request<FolderListing>(`/browse${path ? `?path=${encodeURIComponent(path)}` : ""}`),
   getSettings: () => request<AppSettings>("/settings"),
   saveSettings: (settings: AppSettings) =>
     request<AppSettings>("/settings", { method: "PUT", body: JSON.stringify(settings) }),

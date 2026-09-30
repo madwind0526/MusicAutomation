@@ -4,6 +4,7 @@ import { api } from "../api";
 import type { AppSettings, GenerationJob, GenerationRequest, OutputFormat, SongLanguage, SongMode, SongTranslation, StyleOption } from "../types";
 import { LANGUAGE_LABELS, SONG_LANGUAGES } from "../types";
 import { Toggle } from "../components/Toggle";
+import { pickFolder } from "../lib/filePicker";
 
 const exampleStyles: StyleOption[] = [
   { id: "style-1", genre: "DREAM POP", title: "별빛 드림 팝", description: "공기감 있는 여성 보컬과 넓은 신스 패드, 잔잔하게 밀려오는 후렴", tags: ["92 BPM", "여성 보컬", "몽환적"], prompt: "Style: Korean dream pop, airy female vocal over wide synth pads, Vocals are floating, breathy and weightless, Tempo slow at 92 BPM, Mood: shimmering, weightless, like starlight spreading over still water" },
@@ -255,6 +256,11 @@ export function CreatePage({ settings, onJobsCreated, onOpenSettings }: CreatePa
     await runSubmit(currentForm());
   }
 
+  async function chooseOutputRoot() {
+    const picked = await pickFolder("저장 폴더 선택");
+    if (picked) setOutputRoot(picked);
+  }
+
   return (
     <div className="create-layout">
       <section className="create-main page-scroll">
@@ -335,7 +341,7 @@ export function CreatePage({ settings, onJobsCreated, onOpenSettings }: CreatePa
           <div className="setting-block inline"><div><label>후처리</label><small>마스터링 프리셋을 적용합니다.</small></div><Toggle checked={postProcess} onChange={setPostProcess} label="후처리" /></div>
           {postProcess && <div className="setting-block"><label>후처리 프리셋</label><div className="select-wrap"><select value={preset} onChange={(e) => setPreset(e.target.value)}><option value="mastering-1">mastering-1</option><option value="mastering-2">mastering-2</option><option value="broadcast">broadcast</option></select><ChevronDown /></div></div>}
           <div className="setting-block"><label>출력 형식</label><div className="format-picker">{(["wav", "mp3", "mp4"] as OutputFormat[]).map((item) => <button key={item} className={format === item ? "active" : ""} onClick={() => setFormat(item)}>{item.toUpperCase()}{item === "mp4" && <small>영상</small>}</button>)}</div></div>
-          <div className="setting-block"><label>저장 폴더</label><div className="path-input"><input value={outputRoot} onChange={(e) => setOutputRoot(e.target.value)} placeholder="기본: 프로젝트의 output 폴더" /><button aria-label="저장 폴더 선택"><FolderOpen /></button></div><small>저장 위치: {`{폴더}\\YYMMDD-일련 번호.${format}`} (가사·스타일 txt 포함)</small></div>
+          <div className="setting-block"><label>저장 폴더</label><div className="path-input"><input value={outputRoot} onChange={(e) => setOutputRoot(e.target.value)} placeholder="기본: 프로젝트의 output 폴더" /><button type="button" aria-label="저장 폴더 선택" onClick={chooseOutputRoot}><FolderOpen /></button></div><small>저장 위치: {`{폴더}\\YYMMDD-일련 번호.${format}`} (가사·스타일 txt 포함)</small></div>
           <div className="setting-block"><label>만들 곡 수</label><div className="number-stepper"><button onClick={() => setCount(Math.max(1, count - 1))}>−</button><input type="number" min="1" max="100" value={count} onChange={(e) => setCount(Math.min(100, Math.max(1, Number(e.target.value))))} /><button onClick={() => setCount(Math.min(100, count + 1))}>＋</button></div></div>
           <div className="upload-summary"><div><span>YouTube 자동 업로드</span><b>{selectedAccounts.length ? `${selectedAccounts.length}개 채널` : "사용 안 함"}</b></div><p>{selectedAccounts.length ? selectedAccounts.map((account) => account.channelName).join(" → ") : "설정에서 업로드 계정을 선택해 주세요."}</p><button onClick={onOpenSettings}>계정 설정</button></div>
           <div className="setting-block">

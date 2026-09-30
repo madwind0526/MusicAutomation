@@ -120,6 +120,17 @@ export class SongYueJobManager {
     return cloneJob(job);
   }
 
+  /**
+   * Re-enqueues a finished job's original request as a brand new job, rather than reviving the old
+   * one - the old job already has a completedAt and a place in history, and resetting it in place
+   * would race the drain loop if it were still mid-cleanup.
+   */
+  retry(id) {
+    const job = this.jobs.get(id);
+    if (!job || !["completed", "failed", "cancelled"].includes(job.status)) return null;
+    return this.enqueue({ ...job.request, meta: job.meta });
+  }
+
   async waitForIdle() {
     while (this.drainPromise || this.queue.length > 0) {
       if (this.drainPromise) await this.drainPromise;
@@ -194,6 +205,7 @@ export class SongYueJobManager {
             });
           } catch (error) {
             result.sidecarError = toPublicError(error).error;
+            console.error(`[job-manager] sidecar 저장 실패 (${output.stem}):`, error);
           }
         }
 

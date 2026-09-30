@@ -9,7 +9,7 @@ interface SidebarProps {
 }
 
 export function Sidebar({ page, onPageChange, jobs, songyueOnline }: SidebarProps) {
-  const active = jobs.filter((job) => !["done", "failed"].includes(job.status));
+  const active = jobs.filter((job) => !["done", "failed", "cancelled"].includes(job.status));
   const average = active.length
     ? Math.round(active.reduce((sum, job) => sum + job.progress, 0) / active.length)
     : 0;

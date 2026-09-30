@@ -300,3 +300,91 @@ test("the job meta block carries the chosen YouTube accounts through to the uplo
 
   assert.deepEqual(seen, [["youtube-2", "youtube-5"], ["youtube-2", "youtube-5"]]);
 });
+
+test("취소는 대기 중인 작업을 즉시 종료한다", async () => {
+  const manager = new SongYueJobManager({ client: stubClient(), allocateOutput: countingAllocator() });
+
+  const second = manager.enqueue({ lyric: "가사", style: "스타일" });
+  const cancelled = manager.cancel(second.id);
+
+  assert.equal(cancelled.status, "cancelled");
+  assert.equal(manager.get(second.id).status, "cancelled");
+});
+
+test("취소 요청은 실행 중인 작업을 중단시킨다", async () => {
+  let signalWhenGenerating;
+  const manager = new SongYueJobManager({
+    client: {
+      generate: (payload, { signal }) =>
+        new Promise((resolve, reject) => {
+          signalWhenGenerating = signal;
+          signal.addEventListener("abort", () => reject(new SongYueError("취소됨", { code: "GENERATION_CANCELLED", status: 409 })));
+        }),
+    },
+    allocateOutput: countingAllocator(),
+  });
+
+  const job = manager.enqueue({ lyric: "가사", style: "스타일" });
+  await Promise.resolve();
+  await Promise.resolve();
+  manager.cancel(job.id);
+  await manager.waitForIdle();
+
+  assert.equal(manager.get(job.id).status, "cancelled");
+  assert.ok(signalWhenGenerating.aborted);
+});
+
+test("이미 끝난 작업은 취소해도 상태가 그대로다", async () => {
+  const manager = new SongYueJobManager({ client: stubClient(), allocateOutput: countingAllocator() });
+
+  const job = manager.enqueue({ lyric: "가사", style: "스타일" });
+  await manager.waitForIdle();
+  const result = manager.cancel(job.id);
+
+  assert.equal(result.status, "completed");
+});
+
+test("없는 작업을 취소하거나 다시 시도하면 null을 돌려준다", () => {
+  const manager = new SongYueJobManager({ client: stubClient(), allocateOutput: countingAllocator() });
+
+  assert.equal(manager.cancel("job-없음"), null);
+  assert.equal(manager.retry("job-없음"), null);
+});
+
+test("다시 시도는 같은 요청으로 새 작업을 만든다", async () => {
+  const requests = [];
+  const manager = new SongYueJobManager({
+    client: {
+      async generate(payload) {
+        requests.push(payload);
+        if (requests.length === 1) throw new SongYueError("실패", { code: "SONGYUE_FAILED", status: 500 });
+        return { status: "completed", output: { path: payload.fileName, fileName: payload.fileName, format: payload.outputFormat } };
+      },
+    },
+    allocateOutput: countingAllocator(),
+  });
+
+  const job = manager.enqueue({ lyric: "가사", style: "스타일", meta: { youtubeAccountIds: ["youtube-1"] } });
+  await manager.waitForIdle();
+  assert.equal(manager.get(job.id).status, "failed");
+
+  const retried = manager.retry(job.id);
+  assert.notEqual(retried.id, job.id);
+  await manager.waitForIdle();
+
+  assert.equal(manager.get(retried.id).status, "completed");
+  assert.equal(requests.length, 2);
+  assert.equal(requests[0].lyric, requests[1].lyric);
+});
+
+test("진행 중인 작업은 다시 시도할 수 없다", async () => {
+  const manager = new SongYueJobManager({
+    client: { generate: () => new Promise(() => {}) },
+    allocateOutput: countingAllocator(),
+  });
+
+  const job = manager.enqueue({ lyric: "가사", style: "스타일" });
+  await Promise.resolve();
+
+  assert.equal(manager.retry(job.id), null);
+});

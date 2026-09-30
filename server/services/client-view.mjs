@@ -73,7 +73,7 @@ const STATUS_MAP = {
   uploading: "uploading",
   completed: "done",
   failed: "failed",
-  cancelled: "failed",
+  cancelled: "cancelled",
 };
 
 function percent(completed, total) {
@@ -111,7 +111,7 @@ export function toClientJob(job) {
     songs,
     uploads: uploaded.length,
     accountName: uploaded.length ? [...new Set(uploaded.map((song) => song.accountName))].join(", ") : "",
-    error: job.error?.message ?? "",
+    error: job.error?.message ?? (job.status === "cancelled" ? "사용자가 작업을 취소했습니다." : ""),
   };
 }
 

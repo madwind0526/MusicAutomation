@@ -1,7 +1,7 @@
 export type PageId = "create" | "queue" | "library" | "settings";
 export type SongMode = "melody" | "instrumental";
 export type OutputFormat = "wav" | "mp3" | "mp4";
-export type JobStatus = "queued" | "writing" | "generating" | "processing" | "uploading" | "done" | "failed";
+export type JobStatus = "queued" | "writing" | "generating" | "processing" | "uploading" | "done" | "failed" | "cancelled";
 
 export interface StyleOption {
   id: string;
@@ -184,4 +184,22 @@ export interface LibrarySong {
 export interface Library {
   outputRoot: string;
   songs: LibrarySong[];
+}
+
+export interface FolderEntry {
+  name: string;
+  isDirectory: boolean;
+}
+
+export interface FolderShortcut {
+  label: string;
+  path: string;
+}
+
+export interface FolderListing {
+  path: string;
+  parent: string | null;
+  entries: FolderEntry[];
+  shortcuts: FolderShortcut[];
+  error?: string;
 }

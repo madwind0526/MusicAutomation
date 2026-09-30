@@ -4,3 +4,4 @@ output/
 data/runtime/
 .env
 *.tsbuildinfo
+.playwright-mcp/

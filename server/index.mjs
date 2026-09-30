@@ -15,6 +15,7 @@ import { createFallbackLlmClient, generateLyricsAndStyles, generateStylesForLyri
 import { prepareSong, queueSong } from "./services/auto-song.mjs";
 import { CLI_PROVIDERS, isCommandInstalled } from "./services/llm-cli.mjs";
 import { SettingsService, selectedYouTubeAccounts } from "./services/settings.mjs";
+import { listDirectory } from "./services/browse.mjs";
 import { readLibrary, deleteLibrarySong } from "./services/library.mjs";
 import { YouTubeUploader } from "./services/youtube.mjs";
 import { createAuthorizationUrl, linkYoutubeChannel } from "./services/youtube-oauth.mjs";
@@ -345,6 +346,29 @@ async function handleQueueSong(request, response) {
   sendJson(response, 202, { songs: result.songs, skipped: result.skipped });
 }
 
+/**
+ * The output-folder picker in the UI: a browser page can never see a real OS path on its own, and
+ * this app has no Electron shell to open a native dialog, so the server does the one thing it can
+ * do instead - list a directory it can already read and hand back absolute paths.
+ */
+async function handleBrowse(url, response) {
+  sendJson(response, 200, await listDirectory(url.searchParams.get("path") ?? undefined));
+}
+
+async function handleCancelJob(id, response) {
+  const job = jobManager.cancel(id);
+  if (!job) throw new SongYueError("작업을 찾을 수 없습니다.", { code: "JOB_NOT_FOUND", status: 404 });
+  sendJson(response, 200, { job: toClientJob(job) });
+}
+
+async function handleRetryJob(id, response) {
+  const job = jobManager.retry(id);
+  if (!job) {
+    throw new SongYueError("다시 시도할 수 없는 작업입니다.", { code: "JOB_NOT_RETRYABLE", status: 409 });
+  }
+  sendJson(response, 202, { job: toClientJob(job) });
+}
+
 async function handleGetSettings(response) {
   sendJson(response, 200, toClientSettings(await settingsService.load()));
 }
@@ -486,6 +510,11 @@ const server = createServer(async (request, response) => {
       return sendJson(response, 200, { jobs: jobManager.list().map(toClientJob) });
     }
     if (pathname === "/api/jobs" && method === "POST") return await handleCreateJob(request, response);
+    const jobCancel = /^\/api\/jobs\/([^/]+)\/cancel$/.exec(pathname);
+    if (jobCancel && method === "POST") return await handleCancelJob(decodeURIComponent(jobCancel[1]), response);
+    const jobRetry = /^\/api\/jobs\/([^/]+)\/retry$/.exec(pathname);
+    if (jobRetry && method === "POST") return await handleRetryJob(decodeURIComponent(jobRetry[1]), response);
+    if (pathname === "/api/browse" && method === "GET") return await handleBrowse(url, response);
     if (pathname === "/api/songs/prepare" && method === "POST") return await handlePrepareSong(request, response);
     if (pathname === "/api/songs/queue" && method === "POST") return await handleQueueSong(request, response);
     if (pathname === "/api/settings" && method === "GET") return await handleGetSettings(response);

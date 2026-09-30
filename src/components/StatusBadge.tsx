@@ -8,6 +8,7 @@ const labels: Record<JobStatus, string> = {
   uploading: "업로드",
   done: "완료",
   failed: "실패",
+  cancelled: "취소됨",
 };
 
 export function StatusBadge({ status }: { status: JobStatus }) {

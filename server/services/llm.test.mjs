@@ -428,3 +428,82 @@ test("라벨만 다른 스타일 문구도 같은 형식으로 고친다", () =>
   assert.match(normalizeStyleLabels("Style: Jazz, Vocals: soft, Tempo: 90 BPM, Mood: warm"), /Vocals are soft, Tempo 90 BPM/);
   assert.match(normalizeStyleLabels("Style: Jazz, Vocal: soft, Tempo: 90"), /Vocals are soft, Tempo 90/);
 });
+
+// ---------- instrumental styles carry no vocals; translations keep no Hangul ----------
+
+const VOCAL_STYLE = {
+  styles: [{ id: "style-1", genre: "Indie pop", name: "Duet", prompt: "Style: acoustic indie pop duet ballad, Vocals are male and female, soft, Tempo slow, Mood: warm" }],
+};
+const CLEAN_STYLE = {
+  styles: [{ id: "style-1", genre: "Ambient", name: "Felt", prompt: "Style: minimal ambient piano piece, Vocals are absent, felt piano carries the melody, Tempo slow, Mood: warm" }],
+};
+
+function instrumentalClient(styleAnswers) {
+  const seen = [];
+  return {
+    seen,
+    async complete(system, user) {
+      seen.push(user);
+      if (user.includes("Design an instrumental piece")) {
+        return JSON.stringify({ title: "새벽비", instrumentalPrompt: "Felt piano and soft pads" });
+      }
+      return JSON.stringify(styleAnswers.shift());
+    },
+  };
+}
+
+test("연주곡 스타일에 보컬 표현이 있으면 거절하고 다시 만든다", async () => {
+  const client = instrumentalClient([VOCAL_STYLE, CLEAN_STYLE]);
+  const result = await generateLyricsAndStyles({ direction: "듀엣이 부르는 겨울 노래", mode: "instrumental" }, client);
+
+  assert.match(result.styles[0].prompt, /Vocals are absent/);
+  assert.equal(client.seen.filter((user) => user.includes("Create 1 style")).length, 2);
+});
+
+test("연주곡 스타일 요청에는 보컬을 쓰지 말라는 규칙이 들어간다", async () => {
+  const client = instrumentalClient([CLEAN_STYLE]);
+  await generateLyricsAndStyles({ direction: "남녀 듀엣 보컬의 노래", mode: "instrumental" }, client);
+
+  assert.ok(client.seen.some((user) => user.includes("no vocals at all")));
+});
+
+test("연주곡 스타일이 계속 보컬을 말하면 오류로 알린다", async () => {
+  const client = instrumentalClient([VOCAL_STYLE, VOCAL_STYLE, VOCAL_STYLE]);
+  await assert.rejects(
+    () => generateLyricsAndStyles({ direction: "듀엣", mode: "instrumental" }, client),
+    (error) => error.code === "LLM_STYLE_HAS_VOCALS",
+  );
+});
+
+test("보컬 곡 스타일의 보컬 표현은 그대로 둔다", async () => {
+  const client = { complete: async (system, user) => (user.includes("Write finished") ? JSON.stringify({ title: "제목", lyrics: "[Verse]\n가사" }) : JSON.stringify(VOCAL_STYLE)) };
+  const result = await generateLyricsAndStyles({ direction: "듀엣", mode: "melody" }, client);
+  assert.match(result.styles[0].prompt, /male and female/);
+});
+
+test("번역에 한글이 섞여 있으면 다시 요청해서 고친다", async () => {
+  const answers = [
+    { title: "それでも", lyrics: "[Verse]\n今日は 운勢も そうだった" },
+    { title: "それでも", lyrics: "[Verse]\n今日は 運勢も そうだった" },
+  ];
+  let calls = 0;
+  const client = { complete: async () => JSON.stringify(answers[calls++]) };
+  const result = await translateLyrics({ title: "그래도", lyrics: "[Verse]\n오늘도 그랬다", language: "ja" }, client);
+
+  assert.equal(calls, 2);
+  assert.equal(/[가-힣]/.test(result.lyrics), false);
+});
+
+test("두 번 다 한글이 남으면 그 언어를 포기한다", async () => {
+  const client = { complete: async () => JSON.stringify({ title: "Title", lyrics: "[Verse]\nhello 안녕" }) };
+  await assert.rejects(
+    () => translateLyrics({ title: "제목", lyrics: "[Verse]\n안녕", language: "en" }, client),
+    /한글이 남아/,
+  );
+});
+
+test("섹션 태그 안의 글자는 한글 검사에서 뺀다", async () => {
+  const client = { complete: async () => JSON.stringify({ title: "Title", lyrics: "[Verse 1]\nhello there" }) };
+  const result = await translateLyrics({ title: "제목", lyrics: "[Verse 1]\n안녕", language: "en" }, client);
+  assert.equal(result.lyrics, "[Verse 1]\nhello there");
+});

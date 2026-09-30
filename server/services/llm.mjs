@@ -315,11 +315,20 @@ function normalizeStyles(input) {
   return styles;
 }
 
+// The style text is what SongYUE2 reads and what the video art is drawn from: a "male and female"
+// vocal in an instrumental's style produced a video of a duet at a microphone. The direction often
+// still names a singer (it was written for the vocal versions), so the rule is stated outright and the
+// answer is checked, not just hoped for.
+const INSTRUMENTAL_STYLE_RULE =
+  'This piece has no vocals at all. Write the vocal clause exactly as "Vocals are absent" followed by the instrument that carries the melody, and never mention a singer, a duet, a choir, humming, voices, or a male or female voice anywhere in the style.';
+const INSTRUMENTAL_VOCAL_WORDS = /\b(?:male|female|duet|choir|singers?|vocalists?|sung|humming|voices?)\b/i;
+
 async function createStyles({ direction, title, source, mode }, client) {
   const ask = (retryNote) =>
     client.complete(
       STYLE_SYSTEM_PROMPT,
       `Create 1 style that suits the original direction and the ${mode === "instrumental" ? "instrumental arrangement" : "lyrics"}.
+${mode === "instrumental" ? INSTRUMENTAL_STYLE_RULE : ""}
 Original direction: ${direction}
 Song title: ${title}
 ${mode === "instrumental" ? "Instrumental arrangement" : "Lyrics"}:
@@ -338,6 +347,9 @@ ${retryNote}`
     let parsed;
     try {
       parsed = normalizeStyles(parseJsonObject(await ask(attempt === 0 ? "" : retryNote(best, lastError, attempt))).styles);
+      if (mode === "instrumental" && parsed.some((item) => INSTRUMENTAL_VOCAL_WORDS.test(item.prompt))) {
+        throw llmError("연주곡 스타일에 보컬 표현이 들어 있습니다.", { code: "LLM_STYLE_HAS_VOCALS", status: 502 });
+      }
     } catch (error) {
       lastError = error;
       continue;
@@ -432,6 +444,9 @@ Rules:
 - Singable, not literal: keep the meaning and the syllable feel rather than translating word by word.
 - Add no section tags that were not in the source, and leave no Korean text behind except inside a section tag.`;
 
+const TRANSLATION_ATTEMPTS = 2;
+const HANGUL = /[가-힣]/;
+
 const TRANSLATION_LANGUAGE_SCRIPT = Object.freeze({ en: /[A-Za-z]/, ja: /[぀-ヿ一-鿿]/ });
 
 /**
@@ -447,26 +462,38 @@ export async function translateLyrics({ title, lyrics, language }, client) {
   if (!source) throw llmError("번역할 가사가 없습니다.", { code: "LLM_LYRICS_REQUIRED", status: 400 });
 
   const name = LANGUAGE_NAMES[target];
-  const response = parseJsonObject(
-    await client.complete(
-      TRANSLATION_SYSTEM_PROMPT,
-      `Translate the Korean song below into ${name}.
+  let lastError = null;
+  // A translation that still has Korean letters would be sung as garbled sounds, and a second ask
+  // usually fixes a stray word, so this is worth one retry before the whole language is dropped.
+  for (let attempt = 0; attempt < TRANSLATION_ATTEMPTS; attempt += 1) {
+    const response = parseJsonObject(
+      await client.complete(
+        TRANSLATION_SYSTEM_PROMPT,
+        `Translate the Korean song below into ${name}.
 Original title: ${String(title ?? "").trim() || "untitled"}
 Original lyrics:
 ${source}
-JSON shape: {"title":"${name} title","lyrics":"${name} lyrics with the same English section tags"}`
-    )
-  );
+JSON shape: {"title":"${name} title","lyrics":"${name} lyrics with the same English section tags"}${attempt > 0 ? `
+Your previous answer still contained Korean letters. Translate every word; no Hangul may remain outside the section tags.` : ""}`
+      )
+    );
 
-  const translated = String(response.lyrics ?? "").trim();
-  const translatedTitle = String(response.title ?? "").trim();
-  if (!translated) {
-    throw llmError(`${name} 번역 결과가 비어 있습니다.`, { code: "LLM_TRANSLATION_EMPTY", status: 502 });
+    const translated = String(response.lyrics ?? "").trim();
+    const translatedTitle = String(response.title ?? "").trim();
+    if (!translated) {
+      throw llmError(`${name} 번역 결과가 비어 있습니다.`, { code: "LLM_TRANSLATION_EMPTY", status: 502 });
+    }
+    if (!TRANSLATION_LANGUAGE_SCRIPT[target].test(translated)) {
+      lastError = llmError(`${name} 번역 결과에 해당 언어의 문자가 없습니다.`, { code: "LLM_TRANSLATION_NOT_TRANSLATED", status: 502 });
+      continue;
+    }
+    if (HANGUL.test(translated.replace(/\[[^\]]*\]/g, "")) || HANGUL.test(translatedTitle)) {
+      lastError = llmError(`${name} 번역 결과에 한글이 남아 있습니다.`, { code: "LLM_TRANSLATION_NOT_TRANSLATED", status: 502 });
+      continue;
+    }
+    return { language: target, title: translatedTitle, lyrics: translated };
   }
-  if (!TRANSLATION_LANGUAGE_SCRIPT[target].test(translated)) {
-    throw llmError(`${name} 번역 결과에 해당 언어의 문자가 없습니다.`, { code: "LLM_TRANSLATION_NOT_TRANSLATED", status: 502 });
-  }
-  return { language: target, title: translatedTitle, lyrics: translated };
+  throw lastError;
 }
 
 /**

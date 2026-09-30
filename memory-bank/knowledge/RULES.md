@@ -14,3 +14,6 @@ Vite/API 서버 모두 `strictPort: true` 또는 고정 포트로 실행한다. 
 
 ## YouTube 업로드는 트랙별 고정 채널
 채널 선택은 라운드로빈이 아니라 트랙(ko/en/ja/inst) 고정 매핑이다 - `settings.youtube.accounts[].role`, 언어당 계정 1개(`upsertYoutubeAccount`가 같은 role의 이전 계정을 대체), 조회는 `accountForRole()`. 새 트랙을 추가하면 `ACCOUNT_ROLES`(settings.mjs), `SONG_LANGUAGES`(auto-song.mjs, src/types.ts) 세 곳을 같이 고칠 것.
+
+## 업로드 후 로컬 파일 처리
+`settings.youtube.afterUpload`(keep/move/delete) + `moveFolder`. `applyAfterUpload()`(server/services/after-upload.mjs)는 YouTube 업로드가 성공(videoId 있음)한 mp4만 처리하고, 가사·스타일 txt는 항상 남긴다. 예외를 던지지 않고 실패는 result.localError에 기록한다(이미 공개된 영상을 업로드 실패로 바꾸지 않기 위해). 이동은 드라이브가 다르면 rename이 EXDEV로 실패하므로 copy+delete로 대체한다. mp3/wav는 애초에 업로드하지 않으니 건드리지 않는다.

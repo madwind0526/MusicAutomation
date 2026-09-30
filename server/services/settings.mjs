@@ -2,6 +2,7 @@ import { chmod, mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { envValue, loadEnvFile } from "../env.mjs";
+import { AFTER_UPLOAD_ACTIONS } from "./after-upload.mjs";
 
 // Loaded here as well as in index.mjs because DEFAULT_SETTINGS is built while this module is being
 // imported, which is before index.mjs's body runs. loadEnvFile is idempotent, so running it from
@@ -23,6 +24,9 @@ export const DEFAULT_SETTINGS = Object.freeze({
   youtube: {
     privacyStatus: "private",
     categoryId: "10",
+    // What happens to a song's video once it is on YouTube: keep | move | delete.
+    afterUpload: "keep",
+    moveFolder: "",
     accounts: []
   }
 });
@@ -106,6 +110,8 @@ export function normalizeSettings(input = {}) {
         ? youtubeInput.privacyStatus
         : DEFAULT_SETTINGS.youtube.privacyStatus,
       categoryId: cleanString(youtubeInput.categoryId, DEFAULT_SETTINGS.youtube.categoryId),
+      afterUpload: AFTER_UPLOAD_ACTIONS.includes(youtubeInput.afterUpload) ? youtubeInput.afterUpload : DEFAULT_SETTINGS.youtube.afterUpload,
+      moveFolder: cleanString(youtubeInput.moveFolder),
       accounts
     }
   };

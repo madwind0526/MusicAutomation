@@ -18,6 +18,8 @@ const defaultSettings: AppSettings = {
   llmBaseUrl: "",
   youtubeAccounts: [],
   youtubePrivacyStatus: "private",
+  afterUpload: "keep",
+  moveFolder: "",
   outputRoot: "",
 };
 

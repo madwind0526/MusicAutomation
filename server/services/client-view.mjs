@@ -35,6 +35,8 @@ export function toClientSettings(settings, env = process.env) {
       connected: Boolean(account.hasOAuthCredentials ?? (account.clientId && account.refreshToken)),
     })),
     youtubePrivacyStatus: settings.youtube.privacyStatus,
+    afterUpload: settings.youtube.afterUpload,
+    moveFolder: settings.youtube.moveFolder,
     // The stored value wins so the settings page reflects what was actually saved; the env var is
     // only the initial default when nothing has been chosen yet.
     outputRoot: settings.outputRoot || env.MUSIC_OUTPUT_ROOT || "",
@@ -54,6 +56,8 @@ export function fromClientSettings(input = {}) {
     },
     youtube: {
       privacyStatus: input.youtubePrivacyStatus,
+      afterUpload: input.afterUpload,
+      moveFolder: input.moveFolder,
       categoryId: "10",
       accounts: accounts.map((account) => ({
         id: account.id,
@@ -94,6 +98,8 @@ export function toClientJob(job) {
     accountId: result.upload?.accountId ?? "",
     accountName: result.upload?.accountLabel ?? "",
     videoId: result.upload?.videoId ?? "",
+    localState: result.localState ?? "kept",
+    localError: result.localError ?? "",
     url: result.upload?.url ?? "",
     uploadError: result.upload?.error ?? "",
   }));

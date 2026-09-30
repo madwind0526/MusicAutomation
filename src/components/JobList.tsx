@@ -52,7 +52,8 @@ function JobCard({ job, index, connectedRoles = [], onCancel, onRetry, onUpload,
   // YouTube takes video only, and mp4 is the only video this app renders.
   const isVideo = job.format === "mp4";
   const canUpload = finished && isVideo && notUploaded.length > 0 && job.language !== null && connectedRoles.includes(job.language);
-  const firstStem = job.songs.find((song) => song.stem)?.stem;
+  // A song whose video was moved or deleted after uploading is no longer in the library.
+  const firstStem = job.songs.find((song) => song.stem && song.localState === "kept")?.stem;
   const uploadFailed = job.songs.some((song) => song.uploadError);
 
   return (
@@ -113,6 +114,9 @@ function JobCard({ job, index, connectedRoles = [], onCancel, onRetry, onUpload,
                     : song.uploadError
                       ? <span className="job-detail-error">업로드 실패: {song.uploadError}</span>
                       : <span className="job-detail-muted">{isVideo ? "업로드 안 됨" : "MP4가 아니어서 업로드하지 않음"}</span>}
+                  {song.localState === "moved" && <span className="job-detail-muted">로컬 파일 이동됨: {song.path}</span>}
+                  {song.localState === "deleted" && <span className="job-detail-muted">로컬 파일 삭제됨</span>}
+                  {song.localError && <span className="job-detail-error">{song.localError}</span>}
                   {song.warnings.length > 0 && <span className="job-detail-muted">경고: {song.warnings.join(", ")}</span>}
                 </li>
               ))}

@@ -20,6 +20,7 @@ import { ACCOUNT_ROLES, SettingsService, accountForRole } from "./services/setti
 import { listDirectory } from "./services/browse.mjs";
 import { readLibrary, deleteLibrarySong } from "./services/library.mjs";
 import { YouTubeUploader, isYouTubeVideoFile } from "./services/youtube.mjs";
+import { applyAfterUpload } from "./services/after-upload.mjs";
 import { createAuthorizationUrl, linkYoutubeChannel } from "./services/youtube-oauth.mjs";
 import {
   fromClientSettings,
@@ -131,14 +132,17 @@ async function uploadSong(result, job) {
     job.request.mode === "instrumental"
       ? `${job.request.title || "Music Automation"}\n\nMusic Automation 연주곡`
       : [job.request.title || "Music Automation", "", job.request.lyric].filter(Boolean).join("\n");
+  const { youtube } = await settingsService.load();
   const video = await youTubeUploader.uploadFile({
     account,
     filePath: result.path,
     title: job.request.title || result.fileName,
     description,
     tags: [style, job.request.mode].filter(Boolean),
-    privacyStatus: (await settingsService.load()).youtube.privacyStatus,
+    privacyStatus: youtube.privacyStatus,
   });
+  // Only a video that really reached YouTube may be moved or deleted from this machine.
+  if (video.id) await applyAfterUpload(result, youtube);
   return {
     accountId: account.id,
     accountLabel: account.label,
@@ -400,6 +404,9 @@ async function handleGetSettings(response) {
 
 async function handleSaveSettings(request, response) {
   const body = await readJsonBody(request);
+  if (body.afterUpload === "move" && !path.isAbsolute(String(body.moveFolder ?? "").trim())) {
+    throw new SongYueError("업로드 후 이동할 폴더를 절대 경로로 입력해 주세요.", { code: "INVALID_REQUEST", status: 400 });
+  }
   const saved = await settingsService.save(fromClientSettings(body));
   sendJson(response, 200, toClientSettings(saved));
 }

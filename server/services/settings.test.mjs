@@ -67,3 +67,11 @@ test("채널을 연결하면 같은 언어의 이전 채널을 대체한다", as
   assert.deepEqual(settings.youtube.accounts.map((account) => account.id), ["youtube-2"]);
   assert.equal(accountForRole(settings, "en").refreshToken, "r2");
 });
+
+test("업로드 후 처리는 알 수 없는 값이면 그냥 두기로 돌아간다", () => {
+  assert.equal(normalizeSettings({}).youtube.afterUpload, "keep");
+  assert.equal(normalizeSettings({ youtube: { afterUpload: "explode" } }).youtube.afterUpload, "keep");
+  const moved = normalizeSettings({ youtube: { afterUpload: "move", moveFolder: "  D:/Archive  " } });
+  assert.equal(moved.youtube.afterUpload, "move");
+  assert.equal(moved.youtube.moveFolder, "D:/Archive");
+});

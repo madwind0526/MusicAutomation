@@ -91,6 +91,9 @@ export interface JobSong {
   videoId: string;
   url: string;
   uploadError: string;
+  /** What became of the local video after a successful upload. */
+  localState: "kept" | "moved" | "deleted";
+  localError: string;
 }
 
 export interface GenerationJob {
@@ -130,8 +133,13 @@ export interface AppSettings {
   llmBaseUrl: string;
   youtubeAccounts: YoutubeAccount[];
   youtubePrivacyStatus: "private" | "unlisted" | "public";
+  /** What to do with a song's video once it is on YouTube. */
+  afterUpload: AfterUploadAction;
+  moveFolder: string;
   outputRoot: string;
 }
+
+export type AfterUploadAction = "keep" | "move" | "delete";
 
 export type LlmProviderId =
   | "none"

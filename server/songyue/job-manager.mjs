@@ -25,9 +25,20 @@ function cloneJob(job) {
     },
     mode: job.request.mode,
     outputFormat: job.request.outputFormat,
+    language: job.meta?.language ?? null,
+    uploadingPending: Boolean(job.uploadingPending),
     results: job.results.map((result) => ({ ...result, upload: cloneSong(result.upload) })),
     error: job.error ? { ...job.error } : null,
   };
+}
+
+const TERMINAL_STATUSES = ["completed", "failed", "cancelled"];
+
+// Everything a job needs to be shown again or retried after a restart. The abort controller and the
+// cancel flag only mean something while the process that started the work is alive.
+function serializeJob(job) {
+  const { id, request, meta, status, createdAt, startedAt, completedAt, progress, results, error } = job;
+  return { id, request, meta, status, createdAt, startedAt, completedAt, progress, results, error };
 }
 
 export class SongYueJobManager {
@@ -42,6 +53,7 @@ export class SongYueJobManager {
     maxHistory = 100,
     uploadSong = null,
     writeSidecars = null,
+    store = null,
     onUpdate,
   } = {}) {
     if (!client || typeof client.generate !== "function") {
@@ -64,10 +76,41 @@ export class SongYueJobManager {
     this.uploadSong = uploadSong;
     this.writeSidecars = writeSidecars;
     this.onUpdate = onUpdate;
+    this.store = store;
     this.jobs = new Map();
     this.queue = [];
     this.activeJobId = null;
     this.drainPromise = null;
+    this.pendingUploads = new Set();
+    this.persistChain = Promise.resolve();
+    if (store) this.#restore(store.load());
+  }
+
+  // A job that was queued or running when the process died cannot continue - its SongYUE2 request is
+  // gone - so it comes back as a failed job with its finished songs intact and can be retried.
+  #restore(entries) {
+    let interrupted = false;
+    for (const entry of entries) {
+      if (!entry?.id || !entry.request) continue;
+      const job = { ...entry, abortController: null, cancelRequested: false, uploadingPending: false };
+      if (!TERMINAL_STATUSES.includes(job.status)) {
+        job.status = "failed";
+        job.completedAt = this.now().toISOString();
+        job.error = { error: "서버가 재시작되어 작업이 중단되었습니다. 다시 시도해 주세요.", code: "JOB_INTERRUPTED" };
+        interrupted = true;
+      }
+      this.jobs.set(job.id, job);
+    }
+    this.#pruneHistory();
+    if (interrupted) this.#persist();
+  }
+
+  #persist() {
+    if (!this.store) return;
+    const snapshot = [...this.jobs.values()].map(serializeJob);
+    this.persistChain = this.persistChain
+      .then(() => this.store.save(snapshot))
+      .catch((error) => console.error("[job-manager] 작업 목록 저장 실패:", error));
   }
 
   enqueue(input) {
@@ -131,11 +174,57 @@ export class SongYueJobManager {
     return this.enqueue({ ...job.request, meta: job.meta });
   }
 
+  /**
+   * Uploads every song of a finished job that is not on YouTube yet - a failed upload never discards
+   * the file, so this is how it gets published later. Runs in the background; the job shows as
+   * uploading until it is done.
+   */
+  uploadPending(id) {
+    const job = this.jobs.get(id);
+    if (!job || !this.uploadSong) return null;
+    if (!TERMINAL_STATUSES.includes(job.status) || job.uploadingPending) return null;
+    const pending = job.results.filter((result) => !result.upload?.videoId);
+    if (!pending.length) return null;
+
+    job.uploadingPending = true;
+    this.#emit(job);
+    const task = (async () => {
+      try {
+        for (const result of pending) {
+          try {
+            result.upload = (await this.uploadSong(result, job, result.sequence - 1)) ?? null;
+          } catch (error) {
+            result.upload = { accountId: null, accountLabel: null, videoId: null, url: null, error: toPublicError(error).error };
+          }
+          this.#emit(job);
+        }
+      } finally {
+        job.uploadingPending = false;
+        this.#emit(job);
+      }
+    })();
+    this.pendingUploads.add(task);
+    task.finally(() => this.pendingUploads.delete(task));
+    return cloneJob(job);
+  }
+
+  /** Drops a finished job from the list. The song files themselves stay in the library. */
+  remove(id) {
+    const job = this.jobs.get(id);
+    if (!job) return null;
+    if (!TERMINAL_STATUSES.includes(job.status) || job.uploadingPending) return false;
+    this.jobs.delete(id);
+    this.#persist();
+    return true;
+  }
+
   async waitForIdle() {
-    while (this.drainPromise || this.queue.length > 0) {
+    while (this.drainPromise || this.queue.length > 0 || this.pendingUploads.size > 0) {
       if (this.drainPromise) await this.drainPromise;
+      else if (this.pendingUploads.size > 0) await Promise.all([...this.pendingUploads]);
       else await Promise.resolve();
     }
+    await this.persistChain;
   }
 
   #drain() {
@@ -259,6 +348,7 @@ export class SongYueJobManager {
 
   #emit(job) {
     this.onUpdate?.(cloneJob(job));
+    this.#persist();
   }
 
   #pruneHistory() {

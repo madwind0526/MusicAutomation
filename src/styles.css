@@ -2509,3 +2509,90 @@ input[type="range"]::-webkit-slider-thumb {
   }
 }
 
+
+/* ---------- queue: track badge and detail panel ---------- */
+
+.track-badge {
+  display: inline-block;
+  margin-right: 8px;
+  padding: 2px 7px;
+  border: 1px solid #453a57;
+  border-radius: 5px;
+  color: var(--accent);
+  font-size: 9.5px;
+  font-weight: 600;
+  vertical-align: 2px;
+}
+
+.track-en {
+  border-color: #2f5570;
+  color: var(--sky);
+}
+
+.track-ja {
+  border-color: #6a583a;
+  color: var(--amber);
+}
+
+.track-inst {
+  border-color: #356048;
+  color: var(--green);
+}
+
+.job-actions button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.job-detail {
+  display: grid;
+  gap: 10px;
+  margin: -1px 8px 0;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-top: 0;
+  border-radius: 0 0 10px 10px;
+  background: #131117;
+}
+
+.job-detail ul {
+  display: grid;
+  gap: 7px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.job-detail li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+  font-size: 11px;
+}
+
+.job-detail-name {
+  color: var(--text);
+  font-family: var(--mono);
+}
+
+.job-detail a {
+  color: var(--sky);
+}
+
+.job-detail-error {
+  color: var(--red);
+}
+
+.job-detail-muted,
+.job-detail-empty {
+  margin: 0;
+  color: var(--muted);
+}
+
+.job-detail-delete {
+  justify-self: end;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}

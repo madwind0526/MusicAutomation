@@ -7,7 +7,7 @@ import type { LibrarySong } from "../types";
  * The library reads the output folder rather than the job list, so it shows songs that were
  * generated in an earlier session and pairs each one with its -lyric.txt / -style.txt sidecars.
  */
-export function LibraryPage() {
+export function LibraryPage({ focusStem = "", onFocusHandled }: { focusStem?: string; onFocusHandled?: () => void }) {
   const [songs, setSongs] = useState<LibrarySong[]>([]);
   const [outputRoot, setOutputRoot] = useState("");
   const [query, setQuery] = useState("");
@@ -51,6 +51,14 @@ export function LibraryPage() {
       setError(cause instanceof Error ? cause.message : "음악을 삭제하지 못했습니다.");
     }
   }, []);
+
+  // Opened from a queue card: show that song's player as soon as the folder has been read.
+  useEffect(() => {
+    if (!focusStem || loading) return;
+    const match = songs.find((song) => song.stem === focusStem);
+    if (match) setSelected(match);
+    onFocusHandled?.();
+  }, [focusStem, loading, songs, onFocusHandled]);
 
   const term = query.trim().toLowerCase();
   const visible = songs.filter((song) => {

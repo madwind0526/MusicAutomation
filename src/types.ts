@@ -80,6 +80,8 @@ export interface QueuedSong {
 
 export interface JobSong {
   sequence: number;
+  /** Library id of the song (file name without extension). */
+  stem: string;
   path: string;
   fileName: string;
   format: OutputFormat;
@@ -100,6 +102,8 @@ export interface GenerationJob {
   completed: number;
   format: OutputFormat;
   mode: SongMode;
+  /** Which track this job renders; null only for jobs saved before tracks existed. */
+  language: SongLanguage | null;
   createdAt: string;
   songs: JobSong[];
   uploads: number;

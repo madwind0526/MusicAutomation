@@ -86,6 +86,7 @@ export function toClientJob(job) {
   const completed = job.progress?.completed ?? job.results.length;
   const songs = job.results.map((result) => ({
     sequence: result.sequence,
+    stem: result.stem ?? "",
     path: result.path,
     fileName: result.fileName,
     format: result.format,
@@ -101,7 +102,8 @@ export function toClientJob(job) {
   return {
     id: job.id,
     title: job.title || job.selectedStyle?.value || "음악 생성 작업",
-    status: STATUS_MAP[job.status] ?? "queued",
+    status: job.uploadingPending ? "uploading" : STATUS_MAP[job.status] ?? "queued",
+    language: job.language ?? null,
     progress: percent(completed, total),
     count: total,
     completed,
@@ -111,7 +113,8 @@ export function toClientJob(job) {
     songs,
     uploads: uploaded.length,
     accountName: uploaded.length ? [...new Set(uploaded.map((song) => song.accountName))].join(", ") : "",
-    error: job.error?.message ?? (job.status === "cancelled" ? "사용자가 작업을 취소했습니다." : ""),
+    // toPublicError stores the text under "error", not "message".
+    error: job.error?.error ?? job.error?.message ?? (job.status === "cancelled" ? "사용자가 작업을 취소했습니다." : ""),
   };
 }
 

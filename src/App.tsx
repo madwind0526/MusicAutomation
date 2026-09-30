@@ -7,7 +7,7 @@ import { LibraryPage } from "./pages/LibraryPage";
 import { QueuePage } from "./pages/QueuePage";
 import { SettingsPage } from "./pages/SettingsPage";
 import { api } from "./api";
-import type { AppSettings, GenerationJob, PageId } from "./types";
+import type { AppSettings, GenerationJob, PageId, SongLanguage } from "./types";
 
 const defaultSettings: AppSettings = {
   songyueApiUrl: "http://127.0.0.1:4311",
@@ -35,6 +35,8 @@ export default function App() {
   const [jobs, setJobs] = useState<GenerationJob[]>([]);
   const [settings, setSettings] = useState<AppSettings>(defaultSettings);
   const [health, setHealth] = useState({ songyue: false, llm: false });
+  const [notice, setNotice] = useState("");
+  const [focusStem, setFocusStem] = useState("");
 
   useEffect(() => {
     let active = true;
@@ -81,21 +83,33 @@ export default function App() {
     }
   }
 
-  async function cancelJob(id: string) {
+  // Every queue button shares this: run the call, show the server's Korean reason if it refuses, and
+  // re-read the list so the card reflects what actually happened.
+  async function runJobAction(action: () => Promise<unknown>) {
+    setNotice("");
     try {
-      await api.cancelJob(id);
+      await action();
+    } catch (cause) {
+      setNotice(cause instanceof Error ? cause.message : "요청을 처리하지 못했습니다.");
     } finally {
       void refreshJobs();
     }
   }
 
-  async function retryJob(id: string) {
-    try {
-      await api.retryJob(id);
-    } finally {
-      void refreshJobs();
-    }
+  const cancelJob = (id: string) => runJobAction(() => api.cancelJob(id));
+  const retryJob = (id: string) => runJobAction(() => api.retryJob(id));
+  const uploadJob = (id: string) => runJobAction(() => api.uploadJob(id));
+  const deleteJob = (id: string) => runJobAction(() => api.deleteJob(id));
+  const openJobFolder = (id: string) => runJobAction(() => api.openJobFolder(id));
+
+  function playSong(stem: string) {
+    setFocusStem(stem);
+    setPage("library");
   }
 
-  return <div className="app-shell"><Sidebar page={page} onPageChange={setPage} jobs={jobs} songyueOnline={health.songyue} /><main><Topbar title={titles[page]} health={health} />{page === "create" && <CreatePage settings={settings} onJobsCreated={addJobs} onOpenSettings={() => setPage("settings")} />}{page === "queue" && <QueuePage jobs={jobs} onCancel={cancelJob} onRetry={retryJob} />}{page === "library" && <LibraryPage />}{page === "settings" && <SettingsPage settings={settings} onChange={setSettings} />}</main><FolderPickerHost /></div>;
+  const connectedRoles = settings.youtubeAccounts
+    .filter((account) => account.connected && account.role)
+    .map((account) => account.role as SongLanguage);
+
+  return <div className="app-shell"><Sidebar page={page} onPageChange={setPage} jobs={jobs} songyueOnline={health.songyue} /><main><Topbar title={titles[page]} health={health} />{page === "create" && <CreatePage settings={settings} onJobsCreated={addJobs} onOpenSettings={() => setPage("settings")} />}{page === "queue" && <QueuePage jobs={jobs} connectedRoles={connectedRoles} notice={notice} onCancel={cancelJob} onRetry={retryJob} onUpload={uploadJob} onDelete={deleteJob} onOpenFolder={openJobFolder} onPlay={playSong} />}{page === "library" && <LibraryPage focusStem={focusStem} onFocusHandled={() => setFocusStem("")} />}{page === "settings" && <SettingsPage settings={settings} onChange={setSettings} />}</main><FolderPickerHost /></div>;
 }

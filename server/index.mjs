@@ -1,4 +1,5 @@
 ﻿import { createServer } from "node:http";
+import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
@@ -9,6 +10,7 @@ import { SongYueClient } from "./songyue/client.mjs";
 import { SongYueError, toPublicError } from "./songyue/errors.mjs";
 import { envValue, loadEnvFile } from "./env.mjs";
 import { SongYueJobManager } from "./songyue/job-manager.mjs";
+import { createJobStore } from "./songyue/job-store.mjs";
 import { defaultOutputRoot } from "./songyue/output-path.mjs";
 import { writeSongSidecars } from "./songyue/sidecar.mjs";
 import { createFallbackLlmClient, generateLyricsAndStyles, generateStylesForLyrics } from "./services/llm.mjs";
@@ -148,6 +150,7 @@ const jobManager = new SongYueJobManager({
   uploadSong,
   // The job manager passes the lyric, style and the chosen candidate index for the current job.
   writeSidecars: ({ folder, stem, lyric, style, title }) => writeSongSidecars({ folder, stem, lyric, style, title }),
+  store: createJobStore(path.join(ROOT, "data", "runtime", "jobs.json")),
 });
 
 async function syncSongYueUrl(settings) {
@@ -343,6 +346,44 @@ async function handleCancelJob(id, response) {
   sendJson(response, 200, { job: toClientJob(job) });
 }
 
+async function handleUploadJob(id, response) {
+  if (!jobManager.get(id)) throw new SongYueError("작업을 찾을 수 없습니다.", { code: "JOB_NOT_FOUND", status: 404 });
+  const job = jobManager.uploadPending(id);
+  if (!job) {
+    throw new SongYueError("지금은 업로드할 수 없는 작업입니다. 진행 중이거나 올릴 곡이 없습니다.", {
+      code: "JOB_NOT_UPLOADABLE",
+      status: 409,
+    });
+  }
+  sendJson(response, 202, { job: toClientJob(job) });
+}
+
+async function handleDeleteJob(id, response) {
+  const removed = jobManager.remove(id);
+  if (removed === null) throw new SongYueError("작업을 찾을 수 없습니다.", { code: "JOB_NOT_FOUND", status: 404 });
+  if (!removed) throw new SongYueError("진행 중인 작업은 지울 수 없습니다. 먼저 취소해 주세요.", { code: "JOB_ACTIVE", status: 409 });
+  sendJson(response, 200, { id });
+}
+
+// The folder comes from the job itself, never from the request, so this cannot be pointed at an
+// arbitrary path.
+async function handleOpenJobFolder(id, response) {
+  const job = jobManager.get(id);
+  if (!job) throw new SongYueError("작업을 찾을 수 없습니다.", { code: "JOB_NOT_FOUND", status: 404 });
+  const recorded = job.results.find((result) => result.folder)?.folder;
+  // Explorer treats a forward-slash path as something else entirely, so hand it the native form.
+  const folder = recorded ? path.resolve(recorded) : undefined;
+  const exists = folder ? await stat(folder).then((info) => info.isDirectory()).catch(() => false) : false;
+  if (!exists) throw new SongYueError("저장된 곡 폴더가 아직 없습니다.", { code: "JOB_FOLDER_MISSING", status: 409 });
+
+  const [command, args] =
+    process.platform === "win32" ? ["explorer.exe", [folder]] : process.platform === "darwin" ? ["open", [folder]] : ["xdg-open", [folder]];
+  const child = spawn(command, args, { detached: true, stdio: "ignore" });
+  child.on("error", () => {});
+  child.unref();
+  sendJson(response, 200, { folder });
+}
+
 async function handleRetryJob(id, response) {
   const job = jobManager.retry(id);
   if (!job) {
@@ -497,6 +538,12 @@ const server = createServer(async (request, response) => {
     }
     const jobCancel = /^\/api\/jobs\/([^/]+)\/cancel$/.exec(pathname);
     if (jobCancel && method === "POST") return await handleCancelJob(decodeURIComponent(jobCancel[1]), response);
+    const jobUpload = /^\/api\/jobs\/([^/]+)\/upload$/.exec(pathname);
+    if (jobUpload && method === "POST") return await handleUploadJob(decodeURIComponent(jobUpload[1]), response);
+    const jobFolder = /^\/api\/jobs\/([^/]+)\/open-folder$/.exec(pathname);
+    if (jobFolder && method === "POST") return await handleOpenJobFolder(decodeURIComponent(jobFolder[1]), response);
+    const jobItem = /^\/api\/jobs\/([^/]+)$/.exec(pathname);
+    if (jobItem && method === "DELETE") return await handleDeleteJob(decodeURIComponent(jobItem[1]), response);
     const jobRetry = /^\/api\/jobs\/([^/]+)\/retry$/.exec(pathname);
     if (jobRetry && method === "POST") return await handleRetryJob(decodeURIComponent(jobRetry[1]), response);
     if (pathname === "/api/browse" && method === "GET") return await handleBrowse(url, response);

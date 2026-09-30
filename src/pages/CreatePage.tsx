@@ -206,7 +206,7 @@ export function CreatePage({ settings, onJobsCreated, onOpenSettings }: CreatePa
         outputRoot,
         count,
       });
-      onJobsCreated(result.songs.map((song) => previewJob({ title: song.title, outputFormat: format, mode: song.language === "inst" ? "instrumental" : songMode, count }, song.jobId)));
+      onJobsCreated(result.songs.map((song) => previewJob({ title: song.title, outputFormat: format, mode: song.language === "inst" ? "instrumental" : songMode, count, language: song.language }, song.jobId)));
       const failed = result.skipped.map((item) => `${LANGUAGE_LABELS[item.language]}: ${item.error}`).join(" / ");
       setMessage(`${result.songs.length}개 트랙을 생성 큐에 넣었습니다.${failed ? ` 실패: ${failed}` : ""}`);
     } catch (cause) {
@@ -352,7 +352,7 @@ export function CreatePage({ settings, onJobsCreated, onOpenSettings }: CreatePa
 }
 
 /** The queue view shows these until the real job list catches up; jobId keeps them linkable. */
-function previewJob(payload: { title: string; outputFormat: OutputFormat; mode: SongMode; count: number }, jobId = ""): GenerationJob {
+function previewJob(payload: { title: string; outputFormat: OutputFormat; mode: SongMode; count: number; language: SongLanguage }, jobId = ""): GenerationJob {
   return {
     id: jobId || `preview-${Date.now()}-${payload.title}`,
     title: payload.title,
@@ -362,6 +362,7 @@ function previewJob(payload: { title: string; outputFormat: OutputFormat; mode: 
     completed: 0,
     format: payload.outputFormat,
     mode: payload.mode,
+    language: payload.language,
     createdAt: new Date().toISOString(),
     songs: [],
     uploads: 0,

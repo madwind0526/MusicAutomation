@@ -59,6 +59,9 @@ export const api = {
     }),
   getJobs: () => request<{ jobs: GenerationJob[] }>("/jobs"),
   cancelJob: (id: string) => request<{ job: GenerationJob }>(`/jobs/${encodeURIComponent(id)}/cancel`, { method: "POST" }),
+  uploadJob: (id: string) => request<{ job: GenerationJob }>(`/jobs/${encodeURIComponent(id)}/upload`, { method: "POST" }),
+  deleteJob: (id: string) => request<{ id: string }>(`/jobs/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  openJobFolder: (id: string) => request<{ folder: string }>(`/jobs/${encodeURIComponent(id)}/open-folder`, { method: "POST" }),
   retryJob: (id: string) => request<{ job: GenerationJob }>(`/jobs/${encodeURIComponent(id)}/retry`, { method: "POST" }),
   browseFolder: (path?: string) =>
     request<FolderListing>(`/browse${path ? `?path=${encodeURIComponent(path)}` : ""}`),

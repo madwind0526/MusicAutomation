@@ -49,7 +49,9 @@ function JobCard({ job, index, connectedRoles = [], onCancel, onRetry, onUpload,
   const cancellable = CANCELLABLE_STATUSES.has(job.status);
   const unit = job.count > 1 ? ` · ${job.completed}/${job.count}곡` : "";
   const notUploaded = job.songs.filter((song) => !song.videoId);
-  const canUpload = finished && notUploaded.length > 0 && job.language !== null && connectedRoles.includes(job.language);
+  // YouTube takes video only, and mp4 is the only video this app renders.
+  const isVideo = job.format === "mp4";
+  const canUpload = finished && isVideo && notUploaded.length > 0 && job.language !== null && connectedRoles.includes(job.language);
   const firstStem = job.songs.find((song) => song.stem)?.stem;
   const uploadFailed = job.songs.some((song) => song.uploadError);
 
@@ -110,7 +112,7 @@ function JobCard({ job, index, connectedRoles = [], onCancel, onRetry, onUpload,
                     ? <a href={song.url} target="_blank" rel="noreferrer">YouTube에서 보기 · {song.accountName}</a>
                     : song.uploadError
                       ? <span className="job-detail-error">업로드 실패: {song.uploadError}</span>
-                      : <span className="job-detail-muted">업로드 안 됨</span>}
+                      : <span className="job-detail-muted">{isVideo ? "업로드 안 됨" : "MP4가 아니어서 업로드하지 않음"}</span>}
                   {song.warnings.length > 0 && <span className="job-detail-muted">경고: {song.warnings.join(", ")}</span>}
                 </li>
               ))}

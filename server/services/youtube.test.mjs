@@ -1,6 +1,15 @@
 ﻿import assert from "node:assert/strict";
 import test from "node:test";
+import { isYouTubeVideoFile } from "./youtube.mjs";
 import { createAuthorizationUrl, fetchChannelProfile } from "./youtube-oauth.mjs";
+
+test("YouTube에는 mp4 영상만 올릴 수 있고 mp3와 wav는 올리지 않는다", () => {
+  assert.equal(isYouTubeVideoFile("C:/out/260930-6.mp4"), true);
+  assert.equal(isYouTubeVideoFile("C:/out/260930-6.MP4"), true);
+  assert.equal(isYouTubeVideoFile("C:/out/260930-9.mp3"), false);
+  assert.equal(isYouTubeVideoFile("C:/out/260930-9.wav"), false);
+  assert.equal(isYouTubeVideoFile(undefined), false);
+});
 
 test("인증 URL 은 업로드와 채널 조회 권한을 함께 요청한다", () => {
   const url = new URL(createAuthorizationUrl({ clientId: "cid", redirectUri: "http://127.0.0.1:4312/cb", state: "s" }));

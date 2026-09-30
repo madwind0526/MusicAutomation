@@ -18,6 +18,12 @@ async function responseError(response, label, code) {
   });
 }
 
+// YouTube only accepts video. The app renders wav, mp3 and mp4, and only the mp4 is a video - an
+// audio-only file fails at YouTube's processing step after the whole upload has been spent.
+export function isYouTubeVideoFile(filePath) {
+  return path.extname(String(filePath ?? "")).toLowerCase() === ".mp4";
+}
+
 export class YouTubeUploader {
   constructor({ fetchImpl = globalThis.fetch } = {}) {
     this.fetchImpl = fetchImpl;

@@ -70,6 +70,9 @@ export function CreatePage({ settings, onJobsCreated, onOpenSettings }: CreatePa
   const canMakeStyles = mode === "instrumental" ? Boolean(direction.trim()) : Boolean(lyrics.trim());
   const extraLanguages = languages.filter((item) => item !== "ko");
   const trackCount = mode === "melody" ? languages.length : 1;
+  const uploadTracks = languages.filter((language) => mode === "melody" || language === "ko");
+  // YouTube takes video only; audio files are still made and saved, just never uploaded.
+  const skipsUpload = format !== "mp4" && uploadTracks.some((language) => channelFor(language));
 
   function toggleLanguage(language: SongLanguage) {
     setLanguages((current) => {
@@ -306,7 +309,7 @@ export function CreatePage({ settings, onJobsCreated, onOpenSettings }: CreatePa
           <div className="setting-block inline"><div><label>AI 곡 다듬기</label><small>생성 결과를 자동으로 보정합니다.</small></div><Toggle checked={refine} onChange={setRefine} label="AI 곡 다듬기" /></div>
           <div className="setting-block inline"><div><label>후처리</label><small>마스터링 프리셋을 적용합니다.</small></div><Toggle checked={postProcess} onChange={setPostProcess} label="후처리" /></div>
           {postProcess && <div className="setting-block"><label>후처리 프리셋</label><div className="select-wrap"><select value={preset} onChange={(e) => setPreset(e.target.value)}><option value="mastering-1">mastering-1</option><option value="mastering-2">mastering-2</option><option value="broadcast">broadcast</option></select><ChevronDown /></div></div>}
-          <div className="setting-block"><label>출력 형식</label><div className="format-picker">{(["wav", "mp3", "mp4"] as OutputFormat[]).map((item) => <button key={item} className={format === item ? "active" : ""} onClick={() => setFormat(item)}>{item.toUpperCase()}{item === "mp4" && <small>영상</small>}</button>)}</div></div>
+          <div className="setting-block"><label>출력 형식</label>{skipsUpload && <small className="field-warn">MP3/WAV는 YouTube에 올릴 수 없어 자동 업로드가 건너뛰어집니다. 업로드하려면 MP4를 선택하세요.</small>}<div className="format-picker">{(["wav", "mp3", "mp4"] as OutputFormat[]).map((item) => <button key={item} className={format === item ? "active" : ""} onClick={() => setFormat(item)}>{item.toUpperCase()}{item === "mp4" && <small>영상</small>}</button>)}</div></div>
           <div className="setting-block"><label>저장 폴더</label><div className="path-input"><input value={outputRoot} onChange={(e) => setOutputRoot(e.target.value)} placeholder="기본: 프로젝트의 output 폴더" /><button type="button" aria-label="저장 폴더 선택" onClick={chooseOutputRoot}><FolderOpen /></button></div><small>저장 위치: {`{폴더}\\YYMMDD-일련 번호.${format}`} (가사·스타일 txt 포함)</small></div>
           <div className="setting-block"><label>만들 곡 수</label><div className="number-stepper"><button onClick={() => setCount(Math.max(1, count - 1))}>−</button><input type="number" min="1" max="100" value={count} onChange={(e) => setCount(Math.min(100, Math.max(1, Number(e.target.value))))} /><button onClick={() => setCount(Math.min(100, count + 1))}>＋</button></div></div>
           <div className="upload-summary"><div><span>YouTube 자동 업로드</span></div>{languages.filter((language) => mode === "melody" || language === "ko").map((language) => { const channel = channelFor(language); return <p key={language}>{LANGUAGE_LABELS[language]} → {channel ? channel.channelName : "채널 연결 안 됨 (업로드 안 함)"}</p>; })}<button onClick={onOpenSettings}>계정 설정</button></div>

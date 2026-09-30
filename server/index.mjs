@@ -19,7 +19,7 @@ import { CLI_PROVIDERS, isCommandInstalled } from "./services/llm-cli.mjs";
 import { ACCOUNT_ROLES, SettingsService, accountForRole } from "./services/settings.mjs";
 import { listDirectory } from "./services/browse.mjs";
 import { readLibrary, deleteLibrarySong } from "./services/library.mjs";
-import { YouTubeUploader } from "./services/youtube.mjs";
+import { YouTubeUploader, isYouTubeVideoFile } from "./services/youtube.mjs";
 import { createAuthorizationUrl, linkYoutubeChannel } from "./services/youtube-oauth.mjs";
 import {
   fromClientSettings,
@@ -117,6 +117,8 @@ async function resolveUploadAccount(job) {
 }
 
 async function uploadSong(result, job) {
+  // Audio-only songs stay in the library; only the mp4 video is published.
+  if (!isYouTubeVideoFile(result.path)) return null;
   const account = await resolveUploadAccount(job);
   if (!account) return null;
 

@@ -19,17 +19,12 @@ const EN_LYRICS = `[Verse 1]\nRain falls past the window\n\n[Chorus]\nA night th
 const JA_LYRICS = `[Verse 1]\n窓の外で雨が降る\n\n[Chorus]\n眠れない夜のまま`;
 
 /** A fake LLM that answers each prompt shape in turn, so the pipeline can run without a model. */
-function scriptedClient({ directions = [], translations = {} } = {}) {
+function scriptedClient({ translations = {} } = {}) {
   const log = [];
   return {
     log,
     async complete(system, user) {
       log.push({ system, user });
-      if (system.includes("invent fresh Korean song ideas")) {
-        const direction = directions.shift();
-        if (!direction) throw new Error("no direction left");
-        return JSON.stringify({ direction });
-      }
       if (system.includes("translate Korean song lyrics")) {
         const language = /into English/.test(user) ? "en" : "ja";
         const answer = translations[language];
@@ -90,22 +85,21 @@ test("준비 단계는 음원을 만들지 않는다", async () => {
   assert.equal(jobManager.enqueued.length, 0);
 });
 
-test("방향이 비어 있으면 주제를 직접 고른다", async () => {
-  const client = scriptedClient({ directions: ["이사를 앞둔 밤의 노래"] });
+test("방향이 비어 있으면 문구 목록에서 주제를 조합해 고른다", async () => {
+  const client = scriptedClient();
   const result = await prepareSong({ ...PREPARE, direction: "   " }, { client });
 
   assert.equal(result.directionPicked, true);
-  assert.equal(result.direction, "이사를 앞둔 밤의 노래");
-  assert.ok(client.log[0].system.includes("invent fresh Korean song ideas"));
+  assert.match(result.direction, /노래. .+ 보컬, .+ 분위기.$/);
+  // The topic comes from the local phrase file, so no model call is spent on it.
+  assert.equal(client.log.some((entry) => entry.user.includes("Invent one song direction")), false);
 });
 
 test("방향이 이미 있으면 주제를 고르지 않는다", async () => {
-  const client = scriptedClient();
-  const result = await prepareSong({ ...PREPARE, direction: "직접 적은 방향" }, { client });
+  const result = await prepareSong({ ...PREPARE, direction: "직접 적은 방향" }, { client: scriptedClient() });
 
   assert.equal(result.directionPicked, false);
   assert.equal(result.direction, "직접 적은 방향");
-  assert.equal(client.log.some((entry) => entry.system.includes("invent fresh Korean song ideas")), false);
 });
 
 test("영어를 고르면 준비 단계에서 영어 번역을 함께 만든다", async () => {

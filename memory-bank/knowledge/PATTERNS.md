@@ -20,3 +20,6 @@
 
 ## Job manager 순차 처리
 `server/songyue/job-manager.mjs` — 여러 곡을 병렬이 아니라 순차로 생성하고, SongYUE busy 응답은 재시도한다. YouTube 업로드도 마찬가지로 한 곡씩 순차 업로드(업로드 실패는 해당 곡에만 기록, 배치 전체를 막지 않음).
+
+## 랜덤 방향은 로컬 문구 파일에서 조합
+"랜덤하게 만들기"에서 방향이 비어 있으면 LLM에게 주제를 짓게 하지 않고 `data/direction-pool.json`의 세 칸(content 20 / vocal 15 / mood 15)에서 하나씩 뽑아 "내용. 가수, 분위기."로 조합한다 (`server/services/direction-pool.mjs`). 보컬 곡 4,500가지, 연주곡은 가수 칸을 빼고 300가지. 사용자가 JSON을 직접 고쳐 문구를 늘리는 구조라 칸마다 문구 1개 이상만 유지되면 된다.

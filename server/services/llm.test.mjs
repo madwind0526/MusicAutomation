@@ -10,7 +10,6 @@ import {
   MAX_STYLE_PROMPT_CHARS,
   neutralizeStyleLanguage,
   normalizeStyleLabels,
-  pickRandomDirection,
   STYLE_COUNT,
   TARGET_STYLE_PROMPT_CHARS,
   translateLyrics,
@@ -380,25 +379,6 @@ test("장르나 프롬프트가 비어 있으면 오류로 알린다", async () 
 });
 
 // ---------- random topic and translation ----------
-
-test("방향이 비어 있으면 한국어 주제를 만든다", async () => {
-  const client = { complete: async () => JSON.stringify({ direction: "이사를 앞둔 밤의 노래" }) };
-  assert.equal(await pickRandomDirection({ mode: "melody" }, client), "이사를 앞둔 밤의 노래");
-});
-
-test("LLM 이 실패하면 내장 주제를 사용한다", async () => {
-  const client = { complete: async () => { throw new Error("연결 실패"); } };
-  const direction = await pickRandomDirection({}, client);
-  assert.ok(direction.length > 0);
-  assert.match(direction, /[가-힣]/);
-});
-
-test("주제 지시문은 영어로만 작성된다", async () => {
-  const seen = [];
-  await pickRandomDirection({}, { complete: async (system, user) => { seen.push({ system, user }); return JSON.stringify({ direction: "비 오는 창가" }); } });
-  assert.equal(/[가-힣]/.test(seen[0].system), false);
-  assert.equal(/[가-힣]/.test(seen[0].user), false);
-});
 
 test("영어로 번역하면 섹션 태그를 그대로 유지한다", async () => {
   const client = { complete: async () => JSON.stringify({ title: "4 AM", lyrics: "[Verse 1]\nRain falls\n\n[Chorus]\nNo sleep" }) };

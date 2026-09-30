@@ -422,46 +422,6 @@ export const TRANSLATION_LANGUAGES = Object.freeze(["en", "ja"]);
 
 const LANGUAGE_NAMES = Object.freeze({ en: "English", ja: "Japanese" });
 
-/**
- * Fallback topics used when the LLM call fails. The random button has to produce a direction even
- * with no model reachable, otherwise the button silently does nothing.
- */
-const FALLBACK_DIRECTIONS = Object.freeze([
-  "비 오는 새벽, 창가에 앉아 지나온 계절을 떠올리는 조용한 노래",
-  "퇴근길 전철에서 혼자 서서 보내는 하루에 대한 노래",
-  "해돋이를 보며 문득 생각나는 오래된 친구에게 건네는 노래",
-  "어릴 적 동네 뒷골목으로 걸어가는 밤, 친구에게 보내는 편지 같은 노래",
-  "겨울 바다 건너 편지 한 통을 기다리는 사람의 노래",
-  "첫눈 오는 날 버스 정류장에서 처음 마주친 사람에게 하는 노래",
-  "이사를 앞둔 밤, 비어가는 방을 정리하며 마음 놓는 노래",
-  "무더위 쉼터에 우산 없이 누워 올려다본 여름 하늘에 대한 노래",
-]);
-
-/**
- * Picks a song idea. The user asked for a topic of their own when the direction box has text, and
- * an invented one when it is empty, so this is only called for the empty case.
- */
-export async function pickRandomDirection({ mode = "melody" } = {}, client) {
-  const kind = mode === "instrumental" ? "an instrumental piece" : "a song with vocals";
-  try {
-    const response = parseJsonObject(
-      await client.complete(
-        `You invent fresh Korean song ideas. Answer with one JSON object only, no commentary and no code fence.
-Write "direction" in Korean as two or three sentences: a scene, an emotion, and a small concrete detail.
-Leave the genre, tempo and vocal type undecided, because a separate step decides the style.`,
-        `Invent one song direction for ${kind}. Make it different from clichés: no rain, no parting, no midnight drive.
-JSON shape: {"direction":"Korean song direction"}`
-      )
-    );
-    const direction = String(response.direction ?? "").trim();
-    if (direction) return direction;
-  } catch {
-    // Falling through to the built-in list keeps the button useful when no model answers.
-  }
-  const index = Math.floor(Math.random() * FALLBACK_DIRECTIONS.length);
-  return FALLBACK_DIRECTIONS[index];
-}
-
 const TRANSLATION_SYSTEM_PROMPT = `You translate Korean song lyrics.
 Answer with one JSON object only, no commentary and no code fence.
 

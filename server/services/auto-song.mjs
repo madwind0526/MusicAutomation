@@ -1,8 +1,8 @@
 import { SongYueError } from "../songyue/errors.mjs";
+import { pickDirection } from "./direction-pool.mjs";
 import {
   generateLyricsAndStyles,
   neutralizeStyleLanguage,
-  pickRandomDirection,
   translateLyrics,
 } from "./llm.mjs";
 
@@ -40,7 +40,7 @@ export async function prepareSong(input = {}, { client, onStep } = {}) {
   let direction = typed;
   if (!direction) {
     report("topic", "주제를 고르는 중");
-    direction = await pickRandomDirection({ mode }, client);
+    direction = pickDirection({ mode });
   }
 
   report("lyrics", mode === "instrumental" ? "연주곡 구성을 만드는 중" : "가사를 만드는 중");

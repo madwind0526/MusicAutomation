@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { SongYueJobManager } from "../songyue/job-manager.mjs";
+import { readInstrumentalLyric } from "../songyue/request.mjs";
 import { LANGUAGE_LABELS, prepareSong, queueSong, SONG_LANGUAGES } from "./auto-song.mjs";
 
 const STYLE = {
@@ -325,4 +327,77 @@ test("악기만 생성이 실패해도 나머지 곡은 만들어진다", async 
 
   assert.deepEqual(result.songs.map((song) => song.language), ["ko"]);
   assert.equal(result.skipped[0].language, "inst");
+});
+
+// ---------- all four tracks, end to end ----------
+
+const INST_STYLE = {
+  id: "style-1",
+  genre: "Cinematic ambient",
+  name: "Quiet Window Instrumental",
+  prompt: "Style: Cinematic ambient with felt piano, Vocals are absent, Tempo slow, Mood: nostalgic",
+};
+
+test("네 개를 모두 체크하면 한 번 준비한 가사·스타일에서 트랙별 SongYUE2 요청이 나간다", async () => {
+  const base = scriptedClient({
+    translations: { en: { title: "4 AM", lyrics: EN_LYRICS }, ja: { title: "夜更け", lyrics: JA_LYRICS } },
+  });
+  const client = {
+    log: base.log,
+    complete: (system, user) =>
+      system.includes("music producer") && user.includes("instrumental arrangement")
+        ? Promise.resolve(JSON.stringify({ styles: [INST_STYLE] }))
+        : base.complete(system, user),
+  };
+
+  const prepared = await prepareSong({ mode: "melody", direction: "창가에서 보낸 밤", languages: ["ko", "en", "ja", "inst"] }, { client });
+
+  const payloads = [];
+  const uploads = [];
+  let serial = 0;
+  const manager = new SongYueJobManager({
+    client: {
+      async generate(payload) {
+        payloads.push(payload);
+        return { status: "completed", output: { path: payload.fileName, fileName: payload.fileName, format: payload.outputFormat } };
+      },
+    },
+    allocateOutput: async ({ outputFormat }) => {
+      serial += 1;
+      return { folder: "C:\Output", fileName: `${serial}.${outputFormat}`, path: `C:\Output\${serial}.${outputFormat}`, stem: String(serial) };
+    },
+    uploadSong: async (result, job) => {
+      uploads.push(job.meta.language);
+      return null;
+    },
+  });
+
+  const queued = await queueSong({
+    ...QUEUE,
+    direction: prepared.direction,
+    title: prepared.title,
+    lyrics: prepared.lyrics,
+    baseStyle: prepared.baseStyle,
+    languages: ["ko", "en", "ja", "inst"],
+    translations: prepared.translations,
+    count: 2,
+  }, { client, jobManager: manager });
+  await manager.waitForIdle();
+
+  assert.deepEqual(queued.songs.map((song) => song.language), ["ko", "en", "ja", "inst"]);
+  assert.equal(payloads.length, 8, "4 tracks x 2 songs each");
+
+  const byTrack = (index) => payloads.slice(index * 2, index * 2 + 2);
+  const [ko, en, ja, inst] = [0, 1, 2, 3].map(byTrack);
+
+  // Korean: the prepared lyrics and style untouched.
+  assert.ok(ko.every((p) => p.lyric === LYRICS && p.style === STYLE.prompt && p.mode === "melody"));
+  // English and Japanese: translated lyrics, the same musical style without the word "Korean".
+  assert.ok(en.every((p) => p.lyric === EN_LYRICS && p.mode === "melody" && !p.style.includes("Korean") && p.style.includes("acoustic ballad")));
+  assert.ok(ja.every((p) => p.lyric === JA_LYRICS && p.mode === "melody" && !p.style.includes("Korean")));
+  // Instrumental: no lyrics at all (the instrumental template) and its own vocal-free style.
+  assert.ok(inst.every((p) => p.lyric === readInstrumentalLyric() && p.mode === "instrumental" && p.style === INST_STYLE.prompt));
+
+  // Each track uploads to its own channel, two songs per track.
+  assert.deepEqual(uploads, ["ko", "ko", "en", "en", "ja", "ja", "inst", "inst"]);
 });

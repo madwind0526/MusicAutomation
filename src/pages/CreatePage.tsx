@@ -311,10 +311,10 @@ export function CreatePage({ settings, onJobsCreated, onOpenSettings }: CreatePa
           <div className="setting-block"><label>만들 곡 수</label><div className="number-stepper"><button onClick={() => setCount(Math.max(1, count - 1))}>−</button><input type="number" min="1" max="100" value={count} onChange={(e) => setCount(Math.min(100, Math.max(1, Number(e.target.value))))} /><button onClick={() => setCount(Math.min(100, count + 1))}>＋</button></div></div>
           <div className="upload-summary"><div><span>YouTube 자동 업로드</span></div>{languages.filter((language) => mode === "melody" || language === "ko").map((language) => { const channel = channelFor(language); return <p key={language}>{LANGUAGE_LABELS[language]} → {channel ? channel.channelName : "채널 연결 안 됨 (업로드 안 함)"}</p>; })}<button onClick={onOpenSettings}>계정 설정</button></div>
           <div className="setting-block">
-            <label>언어 <em>{languages.length}개 · 총 {trackCount * count}곡</em></label>
-            <p className="setting-help">체크한 것마다 곡 수만큼 만들고, 각각 전용 YouTube 채널에 올립니다. 악기만은 멜로디 없는 연주곡입니다.</p>
+            <label>배치 생성 <em>{languages.length}개 · 총 {trackCount * count}곡</em></label>
+            <p className="setting-help">체크한 것마다 곡 수만큼 만들고, 각각 전용 YouTube 채널에 올립니다.</p>
             <div className="language-picker">
-              {SONG_LANGUAGES.map((language) => {
+              {SONG_LANGUAGES.filter((language) => language !== "inst").map((language) => {
                 const locked = language === "ko";
                 const active = languages.includes(language);
                 return <label key={language} className={`language-option${active ? " active" : ""}${locked ? " locked" : ""}`}>
@@ -328,6 +328,13 @@ export function CreatePage({ settings, onJobsCreated, onOpenSettings }: CreatePa
                   {locked && <em>기본</em>}
                 </label>;
               })}
+            </div>
+            <div className="language-picker instrumental-picker">
+              <label className={`language-option${languages.includes("inst") ? " active" : ""}`}>
+                <input type="checkbox" checked={languages.includes("inst")} onChange={() => toggleLanguage("inst")} />
+                <span>{LANGUAGE_LABELS.inst}</span>
+                <em>멜로디 없는 연주곡</em>
+              </label>
             </div>
             {extraLanguages.length > 0 && (mode === "instrumental"
               ? <small>연주곡은 가사가 없어 추가 트랙이 적용되지 않습니다.</small>

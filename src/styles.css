@@ -668,6 +668,10 @@ select {
   cursor: pointer;
 }
 
+.instrumental-picker {
+  margin-top: 10px;
+}
+
 .language-option + .language-option {
   border-top: 1px solid #2a2431;
 }

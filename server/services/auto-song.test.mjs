@@ -74,7 +74,6 @@ const QUEUE = {
   outputFormat: "mp3",
   outputRoot: "",
   count: 1,
-  youtubeAccountIds: ["youtube-1"],
 };
 
 // ---------- prepare ----------
@@ -151,7 +150,7 @@ test("한국어만 선택하면 한 곡만 만든다", async () => {
   assert.equal(result.songs[0].label, "한국어");
   assert.equal(jobManager.enqueued.length, 1);
   assert.equal(jobManager.enqueued[0].request.lyric, LYRICS);
-  assert.deepEqual(jobManager.enqueued[0].request.meta.youtubeAccountIds, ["youtube-1"]);
+  assert.deepEqual(jobManager.enqueued[0].request.meta, { language: "ko" });
 });
 
 test("준비한 번역을 재사용해 곡을 만든다", async () => {
@@ -223,7 +222,7 @@ test("제목이나 스타일이 없으면 만들기 전에 멈춘다", async () 
   );
 });
 
-test("유튜브 계정과 곡 수, 출력 옵션이 모든 작업에 전달된다", async () => {
+test("곡 수와 출력 옵션이 모든 작업에 전달된다", async () => {
   const jobManager = stubJobManager();
   await queueSong({
     ...QUEUE,
@@ -232,7 +231,6 @@ test("유튜브 계정과 곡 수, 출력 옵션이 모든 작업에 전달된�
     count: 3,
     outputFormat: "wav",
     outputRoot: "C:/custom",
-    youtubeAccountIds: ["youtube-2", "youtube-5"],
   }, { client: scriptedClient(), jobManager });
 
   assert.equal(jobManager.enqueued.length, 2);
@@ -240,7 +238,6 @@ test("유튜브 계정과 곡 수, 출력 옵션이 모든 작업에 전달된�
     assert.equal(job.request.count, 3);
     assert.equal(job.request.outputFormat, "wav");
     assert.equal(job.request.outputRoot, "C:/custom");
-    assert.deepEqual(job.request.meta.youtubeAccountIds, ["youtube-2", "youtube-5"]);
   }
 });
 
@@ -261,6 +258,71 @@ test("알 수 없는 언어는 무시된다", async () => {
 });
 
 test("언어 목록과 라벨이 요청 순서를 그대로 쓴다", () => {
-  assert.deepEqual(SONG_LANGUAGES, ["ko", "en", "ja"]);
-  assert.deepEqual(LANGUAGE_LABELS, { ko: "한국어", en: "영어", ja: "일본어" });
+  assert.deepEqual(SONG_LANGUAGES, ["ko", "en", "ja", "inst"]);
+  assert.deepEqual(LANGUAGE_LABELS, { ko: "한국어", en: "영어", ja: "일본어", inst: "악기만" });
+});
+
+// ---------- instrumental-only track ----------
+
+test("악기만을 고르면 준비 단계에서 가사 번역 없이 연주곡 스타일을 따로 만든다", async () => {
+  const client = scriptedClient();
+  const result = await prepareSong({ ...PREPARE, direction: "창가", languages: ["ko", "inst"] }, { client });
+
+  assert.deepEqual(result.translations.map((entry) => entry.language), ["inst"]);
+  assert.equal(result.translations[0].title, "새벽비");
+  assert.equal(client.log.some((entry) => entry.system.includes("translate Korean song lyrics")), false);
+  assert.ok(client.log.some((entry) => entry.user.includes("Design an instrumental piece")));
+});
+
+test("악기만 곡은 연주곡 모드 작업이고 언어 표식이 inst이다", async () => {
+  const jobManager = stubJobManager();
+  const result = await queueSong({ ...QUEUE, direction: "창가", languages: ["ko", "inst"] }, { client: scriptedClient(), jobManager });
+
+  assert.deepEqual(result.songs.map((song) => song.language), ["ko", "inst"]);
+  assert.equal(result.songs[1].label, "악기만");
+  assert.equal(jobManager.enqueued[0].request.mode, "melody");
+  assert.equal(jobManager.enqueued[1].request.mode, "instrumental");
+  assert.deepEqual(jobManager.enqueued.map((job) => job.request.meta.language), ["ko", "inst"]);
+});
+
+test("체크하지 않은 언어는 곡을 만들지 않는다", async () => {
+  const jobManager = stubJobManager();
+  const result = await queueSong({ ...QUEUE, direction: "창가", languages: ["ko", "inst"] }, { client: scriptedClient(), jobManager });
+
+  assert.equal(result.songs.some((song) => song.language === "en" || song.language === "ja"), false);
+  assert.equal(jobManager.enqueued.length, 2);
+});
+
+test("네 개를 모두 고르고 10곡이면 트랙마다 10곡짜리 작업이 4개 생긴다", async () => {
+  const client = scriptedClient({
+    translations: { en: { title: "4 AM", lyrics: EN_LYRICS }, ja: { title: "夜更け", lyrics: JA_LYRICS } },
+  });
+  const jobManager = stubJobManager();
+  await queueSong({ ...QUEUE, direction: "창가", languages: ["ko", "en", "ja", "inst"], count: 10 }, { client, jobManager });
+
+  assert.deepEqual(jobManager.enqueued.map((job) => job.request.meta.language), ["ko", "en", "ja", "inst"]);
+  assert.ok(jobManager.enqueued.every((job) => job.request.count === 10));
+});
+
+test("이미 연주곡인 곡에는 악기만 트랙을 더하지 않는다", async () => {
+  const jobManager = stubJobManager();
+  const result = await queueSong({ ...QUEUE, mode: "instrumental", lyrics: "", languages: ["ko", "inst"] }, {
+    client: scriptedClient(),
+    jobManager,
+  });
+  assert.deepEqual(result.songs.map((song) => song.language), ["ko"]);
+});
+
+test("악기만 생성이 실패해도 나머지 곡은 만들어진다", async () => {
+  const client = {
+    async complete(system, user) {
+      if (user.includes("Design an instrumental piece")) throw new Error("연주곡 실패");
+      return JSON.stringify({ styles: [STYLE] });
+    },
+  };
+  const jobManager = stubJobManager();
+  const result = await queueSong({ ...QUEUE, direction: "창가", languages: ["ko", "inst"] }, { client, jobManager });
+
+  assert.deepEqual(result.songs.map((song) => song.language), ["ko"]);
+  assert.equal(result.skipped[0].language, "inst");
 });

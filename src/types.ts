@@ -12,14 +12,17 @@ export interface StyleOption {
   prompt: string;
 }
 
-export type SongLanguage = "ko" | "en" | "ja";
+// "inst" is not a language but a vocal-free version of the song. It lives in the same list because
+// it is checked, generated and uploaded to its own channel exactly like a language is.
+export type SongLanguage = "ko" | "en" | "ja" | "inst";
 
-export const SONG_LANGUAGES: readonly SongLanguage[] = ["ko", "en", "ja"];
+export const SONG_LANGUAGES: readonly SongLanguage[] = ["ko", "en", "ja", "inst"];
 
 export const LANGUAGE_LABELS: Record<SongLanguage, string> = {
   ko: "한국어",
   en: "영어",
   ja: "일본어",
+  inst: "악기만",
 };
 
 export interface SongTranslation {
@@ -51,6 +54,7 @@ export interface PrepareSongRequest {
 
 export interface QueueSongRequest {
   title: string;
+  direction: string;
   lyrics: string;
   baseStyle: string;
   mode: SongMode;
@@ -65,7 +69,6 @@ export interface QueueSongRequest {
   outputFormat: OutputFormat;
   outputRoot: string;
   count: number;
-  youtubeAccountIds: string[];
 }
 
 export interface QueuedSong {
@@ -73,25 +76,6 @@ export interface QueuedSong {
   label: string;
   title: string;
   jobId: string;
-}
-
-export interface GenerationRequest {
-  title: string;
-  direction: string;
-  mode: SongMode;
-  lyrics: string;
-  styleCandidates: StyleOption[];
-  selectedStyleIndex: number;
-  useLora: boolean;
-  loraName: string;
-  loraStrength: number;
-  refine: boolean;
-  postProcess: boolean;
-  postProcessPreset: string;
-  outputFormat: OutputFormat;
-  outputRoot: string;
-  count: number;
-  youtubeAccountIds: string[];
 }
 
 export interface JobSong {
@@ -125,10 +109,11 @@ export interface GenerationJob {
 
 export interface YoutubeAccount {
   id: string;
+  /** Which track this channel receives; each track has at most one channel. */
+  role: SongLanguage | null;
   name: string;
   channelName: string;
   channelId: string;
-  selected: boolean;
   connected: boolean;
 }
 

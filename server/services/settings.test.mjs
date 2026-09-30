@@ -3,7 +3,7 @@ import { mkdtemp, readFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { SettingsService } from "./settings.mjs";
+import { SettingsService, accountForRole, normalizeSettings } from "./settings.mjs";
 
 test("공개 설정과 비밀값을 별도 파일에 저장한다", async () => {
   const directory = await mkdtemp(path.join(os.tmpdir(), "music-automation-settings-"));
@@ -14,7 +14,7 @@ test("공개 설정과 비밀값을 별도 파일에 저장한다", async () => 
     songYueApiUrl: "http://127.0.0.1:4311/",
     llm: { provider: "anthropic", model: "test-model", apiKey: "secret-key" },
     youtube: {
-      accounts: [{ id: "main", label: "메인", selected: true, clientId: "client", clientSecret: "secret", refreshToken: "refresh" }]
+      accounts: [{ id: "main", label: "메인", role: "ko", clientId: "client", clientSecret: "secret", refreshToken: "refresh" }]
     }
   });
   const publicFile = await readFile(settingsPath, "utf8");
@@ -26,4 +26,44 @@ test("공개 설정과 비밀값을 별도 파일에 저장한다", async () => 
   const loaded = await service.load();
   assert.equal(loaded.llm.apiKey, "secret-key");
   assert.equal(loaded.youtube.accounts[0].refreshToken, "refresh");
+});
+
+test("채널은 언어당 하나만 연결되고 같은 언어의 두 번째 계정은 역할을 잃는다", () => {
+  const settings = normalizeSettings({
+    youtube: { accounts: [{ id: "a", role: "en" }, { id: "b", role: "en" }, { id: "c", role: "ja" }] },
+  });
+  assert.deepEqual(settings.youtube.accounts.map((account) => account.role), ["en", null, "ja"]);
+});
+
+test("역할이 없던 예전 설정은 첫 계정을 한국어 채널로 이어받는다", () => {
+  const settings = normalizeSettings({ youtube: { accounts: [{ id: "old-1" }, { id: "old-2" }] } });
+  assert.deepEqual(settings.youtube.accounts.map((account) => account.role), ["ko", null]);
+});
+
+test("언어에 맞는 계정만 골라 준다", () => {
+  const settings = {
+    youtube: {
+      accounts: [
+        { id: "ko", role: "ko", clientId: "c", clientSecret: "s", refreshToken: "r" },
+        { id: "en", role: "en", clientId: "c", clientSecret: "s", refreshToken: "" },
+      ],
+    },
+  };
+  assert.equal(accountForRole(settings, "ko").id, "ko");
+  // A channel that has not finished OAuth cannot upload, so it counts as not connected.
+  assert.equal(accountForRole(settings, "en"), undefined);
+  assert.equal(accountForRole(settings, "inst"), undefined);
+});
+
+test("채널을 연결하면 같은 언어의 이전 채널을 대체한다", async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), "music-automation-role-"));
+  const service = new SettingsService({
+    settingsPath: path.join(directory, "settings.json"),
+    secretsPath: path.join(directory, "secrets.json"),
+    env: {},
+  });
+  await service.upsertYoutubeAccount({ id: "youtube-1", label: "옛 채널", role: "en" }, { clientId: "c", clientSecret: "s", refreshToken: "r1" });
+  const settings = await service.upsertYoutubeAccount({ id: "youtube-2", label: "새 채널", role: "en" }, { clientId: "c", clientSecret: "s", refreshToken: "r2" });
+  assert.deepEqual(settings.youtube.accounts.map((account) => account.id), ["youtube-2"]);
+  assert.equal(accountForRole(settings, "en").refreshToken, "r2");
 });

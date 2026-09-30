@@ -11,3 +11,6 @@ API 4312, Vite UI 5181, SongYUE2 4311 — 전부 `C:\Claude\PORTS.md`에 등록�
 
 ## strictPort 필수
 Vite/API 서버 모두 `strictPort: true` 또는 고정 포트로 실행한다. 포트 충돌 시 다른 포트로 슬라이드되면 `start.bat`/`stop.bat`가 엉뚱한 포트를 죽이게 되므로 조용히 넘어가지 말고 실패해야 한다.
+
+## YouTube 업로드는 트랙별 고정 채널
+채널 선택은 라운드로빈이 아니라 트랙(ko/en/ja/inst) 고정 매핑이다 - `settings.youtube.accounts[].role`, 언어당 계정 1개(`upsertYoutubeAccount`가 같은 role의 이전 계정을 대체), 조회는 `accountForRole()`. 새 트랙을 추가하면 `ACCOUNT_ROLES`(settings.mjs), `SONG_LANGUAGES`(auto-song.mjs, src/types.ts) 세 곳을 같이 고칠 것.

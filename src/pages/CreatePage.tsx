@@ -1,7 +1,7 @@
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { Check, ChevronDown, FileAudio, FolderOpen, LoaderCircle, RefreshCw, Shuffle, Sparkles, WandSparkles } from "lucide-react";
 import { api } from "../api";
-import type { AppSettings, GenerationJob, GenerationRequest, OutputFormat, SongLanguage, SongMode, SongTranslation, StyleOption } from "../types";
+import type { AppSettings, GenerationJob, OutputFormat, SongLanguage, SongMode, SongTranslation, StyleOption } from "../types";
 import { LANGUAGE_LABELS, SONG_LANGUAGES } from "../types";
 import { Toggle } from "../components/Toggle";
 import { pickFolder } from "../lib/filePicker";
@@ -66,9 +66,10 @@ export function CreatePage({ settings, onJobsCreated, onOpenSettings }: CreatePa
   const [autoStep, setAutoStep] = useState("");
   const [message, setMessage] = useState("");
 
-  const selectedAccounts = useMemo(() => settings.youtubeAccounts.filter((account) => account.selected && account.connected), [settings.youtubeAccounts]);
+  const channelFor = (language: SongLanguage) => settings.youtubeAccounts.find((account) => account.role === language && account.connected);
   const canMakeStyles = mode === "instrumental" ? Boolean(direction.trim()) : Boolean(lyrics.trim());
   const extraLanguages = languages.filter((item) => item !== "ko");
+  const trackCount = mode === "melody" ? languages.length : 1;
 
   function toggleLanguage(language: SongLanguage) {
     setLanguages((current) => {
@@ -174,77 +175,42 @@ export function CreatePage({ settings, onJobsCreated, onOpenSettings }: CreatePa
     return { direction, title, lyrics, styles, selectedStyleIndex, baseStyle, translations, mode };
   }
 
-  /** Renders the Korean song plus every checked language, then uploads each one. */
+  /** Renders the Korean song plus every checked track; each track uploads to its own channel. */
   async function runSubmit(form: SongForm) {
     const { direction: dir, title: ttl, lyrics: lyr, mode: songMode, styles: formStyles, baseStyle: formBase, translations: formTranslations } = form;
     if (!dir.trim()) return setMessage("노래의 방향을 입력해 주세요.");
     if (!formStyles.length) return setMessage("먼저 스타일을 만들어 주세요.");
     if (useLora && !loraName.trim()) return setMessage("LoRA를 적용하려면 LoRA 이름을 입력해 주세요.");
 
-    // More than one language checked means the extra songs need translating, which is server work.
+    // A song that is already instrumental has no lyrics to translate and no vocal-free copy to add.
     const wanted = languages.filter((item) => songMode === "melody" || item === "ko");
-    if (wanted.length > 1) {
-      setWorking("submit");
-      setMessage("");
-      setAutoStep("번역하고 곡을 생성하는 중");
-      try {
-        const result = await api.queueSong({
-          title: ttl.trim() || dir.trim().slice(0, 40),
-          lyrics: lyr,
-          baseStyle: formBase || formStyles[0].prompt,
-          mode: songMode,
-          languages: wanted,
-          translations: formTranslations,
-          useLora,
-          loraName,
-          loraStrength,
-          refine,
-          postProcess,
-          postProcessPreset: preset,
-          outputFormat: format,
-          outputRoot,
-          count,
-          youtubeAccountIds: selectedAccounts.map((account) => account.id),
-        });
-        onJobsCreated(result.songs.map((song) => previewJob({ title: song.title, outputFormat: format, mode: songMode, count }, song.jobId)));
-        const failed = result.skipped.map((item) => `${LANGUAGE_LABELS[item.language]}: ${item.error}`).join(" / ");
-        setMessage(`${result.songs.length}개 언어 곡을 생성 큐에 넣었습니다.${failed ? ` 번역 실패: ${failed}` : ""}`);
-      } catch (cause) {
-        setMessage(cause instanceof Error ? cause.message : "노래를 만들지 못했습니다.");
-      } finally {
-        setWorking(null);
-        setAutoStep("");
-      }
-      return;
-    }
-
-    const payload: GenerationRequest = {
-      title: ttl.trim() || dir.trim().slice(0, 40),
-      direction: dir,
-      mode: songMode,
-      lyrics: lyr,
-      styleCandidates: formStyles,
-      selectedStyleIndex: form.selectedStyleIndex,
-      useLora,
-      loraName,
-      loraStrength,
-      refine,
-      postProcess,
-      postProcessPreset: preset,
-      outputFormat: format,
-      outputRoot,
-      count,
-      youtubeAccountIds: selectedAccounts.map((account) => account.id),
-    };
     setWorking("submit");
     setMessage("");
-    setAutoStep("노래를 만드는 중");
+    setAutoStep(wanted.length > 1 ? "번역하고 곡을 생성하는 중" : "노래를 만드는 중");
     try {
-      const result = await api.createJobs(payload);
-      onJobsCreated(result.jobs);
-    } catch {
-      onJobsCreated([previewJob(payload)]);
-      setMessage("서버에 연결할 수 없어 작업을 미리보기 큐에 추가했습니다.");
+      const result = await api.queueSong({
+        title: ttl.trim() || dir.trim().slice(0, 40),
+        direction: dir,
+        lyrics: lyr,
+        baseStyle: formBase || formStyles[0].prompt,
+        mode: songMode,
+        languages: wanted,
+        translations: formTranslations,
+        useLora,
+        loraName,
+        loraStrength,
+        refine,
+        postProcess,
+        postProcessPreset: preset,
+        outputFormat: format,
+        outputRoot,
+        count,
+      });
+      onJobsCreated(result.songs.map((song) => previewJob({ title: song.title, outputFormat: format, mode: song.language === "inst" ? "instrumental" : songMode, count }, song.jobId)));
+      const failed = result.skipped.map((item) => `${LANGUAGE_LABELS[item.language]}: ${item.error}`).join(" / ");
+      setMessage(`${result.songs.length}개 트랙을 생성 큐에 넣었습니다.${failed ? ` 실패: ${failed}` : ""}`);
+    } catch (cause) {
+      setMessage(cause instanceof Error ? cause.message : "노래를 만들지 못했습니다.");
     } finally {
       setWorking(null);
       setAutoStep("");
@@ -343,10 +309,10 @@ export function CreatePage({ settings, onJobsCreated, onOpenSettings }: CreatePa
           <div className="setting-block"><label>출력 형식</label><div className="format-picker">{(["wav", "mp3", "mp4"] as OutputFormat[]).map((item) => <button key={item} className={format === item ? "active" : ""} onClick={() => setFormat(item)}>{item.toUpperCase()}{item === "mp4" && <small>영상</small>}</button>)}</div></div>
           <div className="setting-block"><label>저장 폴더</label><div className="path-input"><input value={outputRoot} onChange={(e) => setOutputRoot(e.target.value)} placeholder="기본: 프로젝트의 output 폴더" /><button type="button" aria-label="저장 폴더 선택" onClick={chooseOutputRoot}><FolderOpen /></button></div><small>저장 위치: {`{폴더}\\YYMMDD-일련 번호.${format}`} (가사·스타일 txt 포함)</small></div>
           <div className="setting-block"><label>만들 곡 수</label><div className="number-stepper"><button onClick={() => setCount(Math.max(1, count - 1))}>−</button><input type="number" min="1" max="100" value={count} onChange={(e) => setCount(Math.min(100, Math.max(1, Number(e.target.value))))} /><button onClick={() => setCount(Math.min(100, count + 1))}>＋</button></div></div>
-          <div className="upload-summary"><div><span>YouTube 자동 업로드</span><b>{selectedAccounts.length ? `${selectedAccounts.length}개 채널` : "사용 안 함"}</b></div><p>{selectedAccounts.length ? selectedAccounts.map((account) => account.channelName).join(" → ") : "설정에서 업로드 계정을 선택해 주세요."}</p><button onClick={onOpenSettings}>계정 설정</button></div>
+          <div className="upload-summary"><div><span>YouTube 자동 업로드</span></div>{languages.filter((language) => mode === "melody" || language === "ko").map((language) => { const channel = channelFor(language); return <p key={language}>{LANGUAGE_LABELS[language]} → {channel ? channel.channelName : "채널 연결 안 됨 (업로드 안 함)"}</p>; })}<button onClick={onOpenSettings}>계정 설정</button></div>
           <div className="setting-block">
-            <label>언어 <em>{languages.length}개</em></label>
-            <p className="setting-help">영어·일본어를 추가로 만들어 같은 스타일로 연주합니다.</p>
+            <label>언어 <em>{languages.length}개 · 총 {trackCount * count}곡</em></label>
+            <p className="setting-help">체크한 것마다 곡 수만큼 만들고, 각각 전용 YouTube 채널에 올립니다. 악기만은 멜로디 없는 연주곡입니다.</p>
             <div className="language-picker">
               {SONG_LANGUAGES.map((language) => {
                 const locked = language === "ko";
@@ -364,14 +330,14 @@ export function CreatePage({ settings, onJobsCreated, onOpenSettings }: CreatePa
               })}
             </div>
             {extraLanguages.length > 0 && (mode === "instrumental"
-              ? <small>연주곡은 가사가 없어 추가 언어가 적용되지 않습니다.</small>
+              ? <small>연주곡은 가사가 없어 추가 트랙이 적용되지 않습니다.</small>
               : <small>{extraLanguages.map((item) => LANGUAGE_LABELS[item]).join(" · ")} 버전이 {count}곡씩 추가 생성됩니다.</small>)}
           </div>
         </div>
         <div className="rail-footer">
           {message && <p className="form-message">{message}</p>}
-          <button className="primary-button generate-button" onClick={submit} disabled={working !== null || !styles.length}>{working === "submit" ? <LoaderCircle className="spin" /> : <FileAudio />} {count}곡 생성 시작</button>
-          <p>선택한 계정이 여러 개면 순서대로 업로드합니다.</p>
+          <button className="primary-button generate-button" onClick={submit} disabled={working !== null || !styles.length}>{working === "submit" ? <LoaderCircle className="spin" /> : <FileAudio />} {trackCount * count}곡 생성 시작</button>
+          <p>언어마다 연결된 전용 채널에 각각 업로드합니다.</p>
         </div>
       </aside>
     </div>
@@ -379,7 +345,7 @@ export function CreatePage({ settings, onJobsCreated, onOpenSettings }: CreatePa
 }
 
 /** The queue view shows these until the real job list catches up; jobId keeps them linkable. */
-function previewJob(payload: Pick<GenerationRequest, "title" | "outputFormat" | "mode" | "count">, jobId = ""): GenerationJob {
+function previewJob(payload: { title: string; outputFormat: OutputFormat; mode: SongMode; count: number }, jobId = ""): GenerationJob {
   return {
     id: jobId || `preview-${Date.now()}-${payload.title}`,
     title: payload.title,

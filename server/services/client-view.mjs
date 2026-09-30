@@ -28,10 +28,10 @@ export function toClientSettings(settings, env = process.env) {
     llmBaseUrl: settings.llm.endpoint,
     youtubeAccounts: settings.youtube.accounts.map((account) => ({
       id: account.id,
+      role: account.role,
       name: account.label,
       channelName: account.channelTitle || account.label,
       channelId: account.channelId,
-      selected: account.selected,
       connected: Boolean(account.hasOAuthCredentials ?? (account.clientId && account.refreshToken)),
     })),
     youtubePrivacyStatus: settings.youtube.privacyStatus,
@@ -57,9 +57,9 @@ export function fromClientSettings(input = {}) {
       categoryId: "10",
       accounts: accounts.map((account) => ({
         id: account.id,
+        role: account.role,
         label: trimOrEmpty(account.channelName) || trimOrEmpty(account.name) || account.id,
         channelId: trimOrEmpty(account.channelId),
-        selected: account.selected === true,
       })),
     },
   };
@@ -124,30 +124,5 @@ export function toClientStyle(style) {
     description: prompt,
     tags: style.genre ? [style.genre] : [],
     prompt,
-  };
-}
-
-// The browser sends the four generated candidates plus the chosen index; SongYUE2 itself only
-// ever receives the single selected prompt string.
-export function toGenerationRequest(input = {}) {
-  const candidates = Array.isArray(input.styleCandidates)
-    ? input.styleCandidates.map((item) => trimOrEmpty(item.prompt ?? item)).filter(Boolean)
-    : [];
-  return {
-    title: trimOrEmpty(input.title) || undefined,
-    lyric: input.lyrics,
-    styles: candidates,
-    selectedStyleIndex: input.selectedStyleIndex ?? 0,
-    mode: input.mode,
-    count: input.count,
-    loraEnabled: input.useLora,
-    loraName: input.loraName,
-    loraStrength: input.loraStrength,
-    aiPolish: input.refine,
-    postprocess: input.postProcess,
-    postprocessPreset: input.postProcessPreset,
-    outputFormat: input.outputFormat,
-    outputRoot: trimOrEmpty(input.outputRoot) || undefined,
-    meta: { youtubeAccountIds: Array.isArray(input.youtubeAccountIds) ? input.youtubeAccountIds : [] },
   };
 }

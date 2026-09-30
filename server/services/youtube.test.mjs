@@ -1,38 +1,6 @@
 ﻿import assert from "node:assert/strict";
 import test from "node:test";
-import { createUploadPlan, uploadSongsSequentially } from "./youtube.mjs";
 import { createAuthorizationUrl, fetchChannelProfile } from "./youtube-oauth.mjs";
-
-const settings = {
-  youtube: {
-    privacyStatus: "private",
-    categoryId: "10",
-    accounts: [
-      { id: "a", label: "A", selected: true },
-      { id: "skip", label: "건너뜀", selected: false },
-      { id: "b", label: "B", selected: true }
-    ]
-  }
-};
-
-test("선택한 YouTube 계정을 등록 순서대로 순환한다", () => {
-  const plan = createUploadPlan([{ id: 1 }, { id: 2 }, { id: 3 }, { id: 4 }, { id: 5 }], settings);
-  assert.deepEqual(plan.map((item) => item.account.id), ["a", "b", "a", "b", "a"]);
-});
-
-test("업로드를 병렬화하지 않고 순서대로 수행한다", async () => {
-  const calls = [];
-  const uploader = {
-    async uploadFile(input) {
-      calls.push(input.account.id);
-      return { id: `video-${calls.length}` };
-    }
-  };
-  const songs = [{ title: "하나", filePath: "one.mp4" }, { title: "둘", filePath: "two.mp4" }, { title: "셋", filePath: "three.mp4" }];
-  const result = await uploadSongsSequentially({ songs, settings, uploader });
-  assert.deepEqual(calls, ["a", "b", "a"]);
-  assert.deepEqual(result.map((item) => item.videoId), ["video-1", "video-2", "video-3"]);
-});
 
 test("인증 URL 은 업로드와 채널 조회 권한을 함께 요청한다", () => {
   const url = new URL(createAuthorizationUrl({ clientId: "cid", redirectUri: "http://127.0.0.1:4312/cb", state: "s" }));

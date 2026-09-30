@@ -14,7 +14,7 @@ import { writeSongSidecars } from "./songyue/sidecar.mjs";
 import { createFallbackLlmClient, generateLyricsAndStyles, generateStylesForLyrics } from "./services/llm.mjs";
 import { prepareSong, queueSong } from "./services/auto-song.mjs";
 import { CLI_PROVIDERS, isCommandInstalled } from "./services/llm-cli.mjs";
-import { SettingsService, selectedYouTubeAccounts } from "./services/settings.mjs";
+import { ACCOUNT_ROLES, SettingsService, accountForRole } from "./services/settings.mjs";
 import { listDirectory } from "./services/browse.mjs";
 import { readLibrary, deleteLibrarySong } from "./services/library.mjs";
 import { YouTubeUploader } from "./services/youtube.mjs";
@@ -24,7 +24,6 @@ import {
   toClientJob,
   toClientSettings,
   toClientStyle,
-  toGenerationRequest,
 } from "./services/client-view.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -106,20 +105,17 @@ function llmClientFor(settings) {
   });
 }
 
-async function resolveUploadAccount(job, sequence) {
+// Every track has exactly one channel: Korean, English, Japanese and instrumental-only songs each go
+// to the channel linked to that track in Settings. A track whose channel is not linked is still
+// generated and saved, it just is not uploaded.
+async function resolveUploadAccount(job) {
   const settings = await settingsService.load();
-  const requested = job.meta?.youtubeAccountIds ?? [];
-  const available = selectedYouTubeAccounts(settings).filter((account) =>
-    requested.length ? requested.includes(account.id) : true,
-  );
-  if (!available.length) return null;
-  // Round-robin over the account order the user arranged in Settings, so a batch of songs is
-  // split across channels in the sequence they were listed.
-  return available[(sequence - 1) % available.length];
+  const role = ACCOUNT_ROLES.includes(job.meta?.language) ? job.meta.language : "ko";
+  return accountForRole(settings, role) ?? null;
 }
 
 async function uploadSong(result, job) {
-  const account = await resolveUploadAccount(job, result.sequence);
+  const account = await resolveUploadAccount(job);
   if (!account) return null;
 
   // The internal job only carries request fields - selectedStyle is a client-view projection, so
@@ -294,20 +290,6 @@ async function handleStyles(request, response) {
   sendJson(response, 200, { title: result.title, styles: result.styles.map(toClientStyle) });
 }
 
-async function handleCreateJob(request, response) {
-  const body = await readJsonBody(request);
-  const settings = await settingsService.load();
-  await syncSongYueUrl(settings);
-  // A blank folder on the create form means "use the folder chosen in settings", so the saved
-  // preference is applied here instead of silently reverting to the platform default.
-  const generationRequest = toGenerationRequest({
-    ...body,
-    outputRoot: body.outputRoot || settings.outputRoot || process.env.MUSIC_OUTPUT_ROOT || undefined,
-  });
-  const job = jobManager.enqueue(generationRequest);
-  sendJson(response, 202, { jobs: [toClientJob(job)] });
-}
-
 /** Step 1: topic, lyrics and styles. Nothing is rendered, so the page can show the result first. */
 async function handlePrepareSong(request, response) {
   const body = await readJsonBody(request);
@@ -405,13 +387,17 @@ function nextYoutubeAccountId(settings) {
 }
 
 async function handleAuthorize(request, response) {
+  const body = await readJsonBody(request);
+  if (!ACCOUNT_ROLES.includes(body.role)) {
+    throw new SongYueError("연결할 채널의 언어를 지정해 주세요.", { code: "INVALID_REQUEST", status: 400 });
+  }
   const { clientId } = oauthClient();
   const origin = publicOrigin(request);
   const state = randomUUID();
   const redirectUri = `${origin}/api/youtube/oauth/callback`;
   // The exact redirect_uri handed to Google is remembered per authorization. Google rejects the
   // token exchange if the callback re-derives a different origin than the one it was given.
-  pendingAuthorizations.set(state, { createdAt: Date.now(), redirectUri });
+  pendingAuthorizations.set(state, { createdAt: Date.now(), redirectUri, role: body.role });
   sendJson(response, 200, {
     authorizationUrl: createAuthorizationUrl({ clientId, redirectUri, state }),
   });
@@ -430,7 +416,7 @@ async function handleOauthCallback(url, response) {
     return;
   }
   pendingAuthorizations.delete(state);
-  const { redirectUri } = pending;
+  const { redirectUri, role } = pending;
 
   try {
     const { clientId, clientSecret } = oauthClient();
@@ -444,7 +430,7 @@ async function handleOauthCallback(url, response) {
       existingRefreshToken: null,
     });
     await settingsService.upsertYoutubeAccount(
-      { id, label: linked.title, channelId: linked.channelId, selected: true },
+      { id, label: linked.title, channelId: linked.channelId, role },
       { clientId, clientSecret, refreshToken: linked.refreshToken },
     );
     sendText(response, 200, `YouTube 채널 "${linked.title}" 연결이 완료되었습니다. 이 창을 닫고 설정 화면을 새로고침해 주세요.`);
@@ -509,7 +495,6 @@ const server = createServer(async (request, response) => {
     if (pathname === "/api/jobs" && method === "GET") {
       return sendJson(response, 200, { jobs: jobManager.list().map(toClientJob) });
     }
-    if (pathname === "/api/jobs" && method === "POST") return await handleCreateJob(request, response);
     const jobCancel = /^\/api\/jobs\/([^/]+)\/cancel$/.exec(pathname);
     if (jobCancel && method === "POST") return await handleCancelJob(decodeURIComponent(jobCancel[1]), response);
     const jobRetry = /^\/api\/jobs\/([^/]+)\/retry$/.exec(pathname);

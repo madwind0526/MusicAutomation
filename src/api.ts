@@ -2,7 +2,6 @@ import type {
   AppSettings,
   FolderListing,
   GenerationJob,
-  GenerationRequest,
   Library,
   LlmStatus,
   PreparedSong,
@@ -51,8 +50,6 @@ export const api = {
     request<{ id: string; removed: string[]; outputRoot: string }>(`/library/${encodeURIComponent(id)}`, {
       method: "DELETE",
     }),
-  createJobs: (payload: GenerationRequest) =>
-    request<{ jobs: GenerationJob[] }>("/jobs", { method: "POST", body: JSON.stringify(payload) }),
   prepareSong: (payload: PrepareSongRequest) =>
     request<PreparedSong>("/songs/prepare", { method: "POST", body: JSON.stringify(payload) }),
   queueSong: (payload: QueueSongRequest) =>
@@ -68,6 +65,7 @@ export const api = {
   getSettings: () => request<AppSettings>("/settings"),
   saveSettings: (settings: AppSettings) =>
     request<AppSettings>("/settings", { method: "PUT", body: JSON.stringify(settings) }),
-  connectYoutube: () => request<{ authorizationUrl: string }>("/youtube/authorize", { method: "POST" }),
+  connectYoutube: (role: SongLanguage) =>
+    request<{ authorizationUrl: string }>("/youtube/authorize", { method: "POST", body: JSON.stringify({ role }) }),
   removeYoutube: (accountId: string) => request<AppSettings>(`/youtube/accounts/${accountId}`, { method: "DELETE" }),
 };

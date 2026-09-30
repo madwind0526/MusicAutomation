@@ -279,13 +279,13 @@ test("a failed upload is recorded on the song instead of aborting the batch", as
   assert.equal(finished.results[1].upload.videoId, "vid-2");
 });
 
-test("the job meta block carries the chosen YouTube accounts through to the upload hook", async () => {
+test("the job meta block carries the song track through to the upload hook", async () => {
   const seen = [];
   const manager = new SongYueJobManager({
     client: stubClient(),
     allocateOutput: countingAllocator(),
     uploadSong: async (result, job) => {
-      seen.push(job.meta.youtubeAccountIds);
+      seen.push(job.meta.language);
       return null;
     },
   });
@@ -294,11 +294,11 @@ test("the job meta block carries the chosen YouTube accounts through to the uplo
     lyric: "가사",
     style: "스타일",
     count: 2,
-    meta: { youtubeAccountIds: ["youtube-2", "youtube-5"] },
+    meta: { language: "en" },
   });
   await manager.waitForIdle();
 
-  assert.deepEqual(seen, [["youtube-2", "youtube-5"], ["youtube-2", "youtube-5"]]);
+  assert.deepEqual(seen, ["en", "en"]);
 });
 
 test("취소는 대기 중인 작업을 즉시 종료한다", async () => {
@@ -364,7 +364,7 @@ test("다시 시도는 같은 요청으로 새 작업을 만든다", async () =>
     allocateOutput: countingAllocator(),
   });
 
-  const job = manager.enqueue({ lyric: "가사", style: "스타일", meta: { youtubeAccountIds: ["youtube-1"] } });
+  const job = manager.enqueue({ lyric: "가사", style: "스타일", meta: { language: "ko" } });
   await manager.waitForIdle();
   assert.equal(manager.get(job.id).status, "failed");
 

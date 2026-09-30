@@ -32,6 +32,11 @@ export const DEFAULT_SETTINGS = Object.freeze({
 const PROVIDERS = new Set(["none", "ollama", "anthropic", "openai", "gemini", "claude-cli", "opencode-cli"]);
 const PRIVACY_STATUSES = new Set(["private", "unlisted", "public"]);
 
+// Each upload channel is bound to exactly one song track: the Korean, English and Japanese vocal
+// versions and the instrumental-only version each go to their own channel.
+export const ACCOUNT_ROLES = Object.freeze(["ko", "en", "ja", "inst"]);
+const ROLE_LABELS = Object.freeze({ ko: "한국어", en: "영어", ja: "일본어", inst: "악기만" });
+
 function cleanString(value, fallback = "") {
   return typeof value === "string" ? value.trim() : fallback;
 }
@@ -60,6 +65,7 @@ export function normalizeSettings(input = {}) {
   const provider = PROVIDERS.has(llmInput.provider) ? llmInput.provider : DEFAULT_SETTINGS.llm.provider;
   const rawAccounts = Array.isArray(youtubeInput.accounts) ? youtubeInput.accounts : [];
   const seen = new Set();
+  const seenRoles = new Set();
   const accounts = [];
 
   rawAccounts.forEach((item, index) => {
@@ -67,16 +73,23 @@ export function normalizeSettings(input = {}) {
     const id = accountId(item.id, index);
     if (seen.has(id)) return;
     seen.add(id);
+    // One channel per role: a second account claiming a role that is already taken loses the role.
+    const role = ACCOUNT_ROLES.includes(item.role) && !seenRoles.has(item.role) ? item.role : null;
+    if (role) seenRoles.add(role);
     accounts.push({
       id,
+      role,
       label: cleanString(item.label, `YouTube 계정 ${index + 1}`),
       channelId: cleanString(item.channelId),
-      selected: item.selected === true,
       clientIdEnv: cleanString(item.clientIdEnv),
       clientSecretEnv: cleanString(item.clientSecretEnv),
       refreshTokenEnv: cleanString(item.refreshTokenEnv)
     });
   });
+
+  // Settings saved before roles existed have accounts with no role at all. The first channel was the
+  // Korean one, so it keeps working instead of silently stopping uploads.
+  if (accounts.length && !accounts.some((account) => account.role)) accounts[0].role = "ko";
 
   return {
     version: 1,
@@ -218,14 +231,16 @@ export class SettingsService {
   async upsertYoutubeAccount(publicAccount = {}, secrets = {}) {
     const current = await this.load();
     const id = accountId(publicAccount.id, current.youtube.accounts.length);
+    const role = ACCOUNT_ROLES.includes(publicAccount.role) ? publicAccount.role : null;
+    // Linking a channel to a role replaces whatever channel held that role before.
     const accounts = current.youtube.accounts
-      .filter((account) => account.id !== id)
+      .filter((account) => account.id !== id && !(role && account.role === role))
       .concat({
         ...publicAccount,
         id,
-        label: cleanString(publicAccount.label, `YouTube 계정 ${current.youtube.accounts.length + 1}`),
-        channelId: cleanString(publicAccount.channelId),
-        selected: publicAccount.selected !== false
+        role,
+        label: cleanString(publicAccount.label, ROLE_LABELS[role] ?? `YouTube 계정 ${current.youtube.accounts.length + 1}`),
+        channelId: cleanString(publicAccount.channelId)
       });
 
     const publicSettings = normalizeSettings({
@@ -256,6 +271,8 @@ export class SettingsService {
   }
 }
 
-export function selectedYouTubeAccounts(settings) {
-  return (settings?.youtube?.accounts ?? []).filter((account) => account.selected === true);
+export function accountForRole(settings, role) {
+  return (settings?.youtube?.accounts ?? []).find(
+    (account) => account.role === role && account.clientId && account.clientSecret && account.refreshToken
+  );
 }

@@ -1,8 +1,8 @@
 # Active Context
 
-- 남아 있던 3개 항목(폴더 선택 버튼, 사이드카 누락 로그, 큐 취소/재시도) 모두 구현 완료 및 브라우저/curl로 실제 동작 확인 (2026-09-30).
-- 폴더 선택: `/api/browse` + `FolderPickerModal`로 서버사이드 탐색기 구현 (MeetingNote 프로젝트의 FileNavigator 패턴을 Electron 없이 이식). CreatePage/SettingsPage 양쪽에 연결됨.
-- 취소/재시도: `job-manager.retry()` 신규 추가, `POST /api/jobs/:id/cancel`·`/retry` 라우트 연결, JobList의 장식용 버튼들을 실제 동작으로 교체.
-- 사이드카 저장 실패 시 `console.error` 로그 추가 (job-manager.mjs) — 이전엔 실패해도 흔적이 안 남았음.
-- 테스트 92→103개로 증가, 전부 통과. typecheck/build 모두 클린.
-- 다음 세션 시작 시: JobList의 재생/폴더 열기/업로드/더보기 버튼은 여전히 장식용(onClick 없음) — 필요 시 다음 작업으로.
+- 트랙 4종(한국어/영어/일본어/악기만) 구조로 변경 (2026-09-30). "악기만"(inst)은 언어 체크박스 목록에 있지만 실제로는 멜로디 없는 연주곡 트랙이며, 원래 방향으로 연주곡 파이프라인(generateLyricsAndStyles mode=instrumental)을 따로 돌려 만든다.
+- YouTube 채널은 트랙마다 전용 1개: 설정의 계정에 role(ko/en/ja/inst)이 있고 업로드는 job.meta.language → accountForRole()로 고정 매핑. 예전 selected/라운드로빈은 제거됨.
+- 체크 안 한 트랙은 생성·업로드 안 함. 채널이 연결 안 된 트랙은 곡만 만들고 업로드 안 함. 곡 수 N이면 체크한 트랙마다 N곡(4개 체크 + 10곡 = 40곡).
+- 기존 채널(EndlessWhisper)은 역할이 없어서 첫 계정을 한국어로 자동 이어받는 마이그레이션이 normalizeSettings에 있음. 영어/일본어/악기만 채널은 사용자가 나중에 설정 화면에서 연결.
+- 4개 채널은 .env의 YOUTUBE_CLIENT_ID/SECRET을 공유 (채널별 refresh token은 secrets.json에 따로). 주의: API 할당량은 프로젝트 공유라 기본 하루 약 6곡 업로드 한도 - 증액 신청 필요.
+- 테스트 111개 통과. JobList의 재생/폴더 열기/업로드/더보기 버튼은 여전히 장식용.

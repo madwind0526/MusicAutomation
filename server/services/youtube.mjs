@@ -1,16 +1,9 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { SongYueError } from "../songyue/errors.mjs";
-import { selectedYouTubeAccounts } from "./settings.mjs";
 
 const TOKEN_URL = "https://oauth2.googleapis.com/token";
 const UPLOAD_URL = "https://www.googleapis.com/upload/youtube/v3/videos";
-
-export function createUploadPlan(songs, settings) {
-  const accounts = selectedYouTubeAccounts(settings);
-  if (!accounts.length) throw new SongYueError("업로드할 YouTube 계정을 하나 이상 선택해 주세요.", { code: "YOUTUBE_ACCOUNT_REQUIRED", status: 400 });
-  return songs.map((song, index) => ({ song, account: accounts[index % accounts.length], sequence: index + 1 }));
-}
 
 // Every failure in this module is something the user can act on (a revoked token, a quota limit,
 // a rejected file), so each one is raised as a SongYueError with its own code. toPublicError only
@@ -91,29 +84,4 @@ export class YouTubeUploader {
     if (!upload.ok) await responseError(upload, "YouTube 파일 업로드", "YOUTUBE_UPLOAD_FAILED");
     return upload.json();
   }
-}
-
-export async function uploadSongsSequentially({ songs, settings, uploader = new YouTubeUploader(), metadataForSong }) {
-  const plan = createUploadPlan(songs, settings);
-  const results = [];
-  for (const item of plan) {
-    const metadata = metadataForSong
-      ? await metadataForSong(item.song, item.sequence)
-      : { title: item.song.title || path.parse(item.song.filePath).name };
-    const video = await uploader.uploadFile({
-      account: item.account,
-      filePath: item.song.filePath,
-      privacyStatus: settings.youtube?.privacyStatus ?? "private",
-      categoryId: settings.youtube?.categoryId ?? "10",
-      ...metadata
-    });
-    results.push({
-      sequence: item.sequence,
-      song: item.song,
-      accountId: item.account.id,
-      videoId: video.id,
-      url: video.id ? `https://www.youtube.com/watch?v=${video.id}` : null
-    });
-  }
-  return results;
 }

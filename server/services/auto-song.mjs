@@ -6,12 +6,16 @@ import {
   translateLyrics,
 } from "./llm.mjs";
 
-/** The order the create page lists them in, and the order the songs are queued. */
-export const SONG_LANGUAGES = Object.freeze(["ko", "en", "ja"]);
+/**
+ * The tracks the create page can render, in the order they are listed and queued. "inst" is not a
+ * language: it is a vocal-free version of the song, but it sits in the same list because it is
+ * checked, generated and uploaded to its own channel exactly like a language is.
+ */
+export const SONG_LANGUAGES = Object.freeze(["ko", "en", "ja", "inst"]);
 
-export const LANGUAGE_LABELS = Object.freeze({ ko: "한국어", en: "영어", ja: "일본어" });
+export const LANGUAGE_LABELS = Object.freeze({ ko: "한국어", en: "영어", ja: "일본어", inst: "악기만" });
 
-/** Korean is the source language, so the boxes only ever add the others. */
+/** Korean is the source track, so the boxes only ever add the others. */
 function normalizeLanguages(input) {
   const raw = Array.isArray(input) ? input : input === undefined ? ["ko"] : [input];
   const selected = SONG_LANGUAGES.filter((language) => raw.includes(language));
@@ -47,20 +51,14 @@ export async function prepareSong(input = {}, { client, onStep } = {}) {
   const translations = [];
   const skipped = [];
 
-  // Instrumental has no lyrics to translate, so the language boxes only change the source song once.
+  // A song that is already instrumental has no lyrics to translate and no vocal-free version to add,
+  // so the extra boxes only apply to a song with vocals.
   if (mode === "melody") {
     for (const language of languages) {
       if (language === "ko") continue;
       try {
-        report("translate", `${LANGUAGE_LABELS[language]} 가사로 번역하는 중`);
-        const translated = await translateLyrics({ title: source.title, lyrics: source.lyrics, language }, client);
-        translations.push({
-          language,
-          title: translated.title || `${source.title} (${LANGUAGE_LABELS[language]})`,
-          lyrics: translated.lyrics,
-          // Same musical style, minus the word that would tell SongYUE2 to sing Korean again.
-          style: neutralizeStyleLanguage(baseStyle, language),
-        });
+        report("translate", language === "inst" ? "악기만 버전을 준비하는 중" : `${LANGUAGE_LABELS[language]} 가사로 번역하는 중`);
+        translations.push(await buildExtraTrack({ language, direction, title: source.title, lyrics: source.lyrics, baseStyle }, client));
       } catch (error) {
         // One failed translation must not discard the text that already succeeded.
         skipped.push({ language, error: messageOf(error) });
@@ -102,7 +100,7 @@ export async function queueSong(input = {}, { client, jobManager, onStep } = {})
   }
 
   const shared = pickSharedSettings(input);
-  const meta = { youtubeAccountIds: normalizeAccountIds(input.youtubeAccountIds), language: "ko" };
+  const direction = String(input.direction ?? "").trim() || title;
   const prepared = new Map(
     (Array.isArray(input.translations) ? input.translations : [])
       .filter((item) => item && typeof item.language === "string")
@@ -112,7 +110,7 @@ export async function queueSong(input = {}, { client, jobManager, onStep } = {})
   const skipped = [];
 
   report("song", "한국어 곡을 생성하는 중");
-  songs.push({ language: "ko", title, jobId: enqueue(jobManager, { ...shared, title, lyric, style: baseStyle, mode, meta }) });
+  songs.push({ language: "ko", title, jobId: enqueue(jobManager, { ...shared, title, lyric, style: baseStyle, mode, meta: { language: "ko" } }) });
 
   if (mode === "melody") {
     for (const language of languages) {
@@ -120,14 +118,8 @@ export async function queueSong(input = {}, { client, jobManager, onStep } = {})
       let entry = prepared.get(language);
       if (!entry) {
         try {
-          report("translate", `${LANGUAGE_LABELS[language]} 가사로 번역하는 중`);
-          const translated = await translateLyrics({ title, lyrics: lyric, language }, client);
-          entry = {
-            language,
-            title: translated.title || `${title} (${LANGUAGE_LABELS[language]})`,
-            lyrics: translated.lyrics,
-            style: neutralizeStyleLanguage(baseStyle, language),
-          };
+          report("translate", language === "inst" ? "악기만 버전을 만드는 중" : `${LANGUAGE_LABELS[language]} 가사로 번역하는 중`);
+          entry = await buildExtraTrack({ language, direction, title, lyrics: lyric, baseStyle }, client);
         } catch (error) {
           skipped.push({ language, error: messageOf(error) });
           continue;
@@ -146,8 +138,10 @@ export async function queueSong(input = {}, { client, jobManager, onStep } = {})
           title: entry.title,
           lyric: entry.lyrics,
           style: entry.style || neutralizeStyleLanguage(baseStyle, language),
-          mode,
-          meta: { ...meta, language },
+          // The vocal-free track is an instrumental job even though the song it came from has vocals;
+          // the job's mode also decides that its upload description carries no lyrics.
+          mode: language === "inst" ? "instrumental" : mode,
+          meta: { language },
         }),
       });
     }
@@ -155,6 +149,31 @@ export async function queueSong(input = {}, { client, jobManager, onStep } = {})
 
   report("upload", "업로드는 각 곡이 끝나면 자동으로 진행됩니다");
   return { songs: songs.map((item) => ({ ...item, label: LANGUAGE_LABELS[item.language] })), skipped };
+}
+
+/**
+ * One extra track next to the Korean song. English and Japanese translate the finished lyrics and
+ * keep the musical style. The vocal-free track cannot reuse that style - it describes a singer - so it
+ * is written from the original direction by the same instrumental pipeline the instrumental mode uses.
+ */
+async function buildExtraTrack({ language, direction, title, lyrics, baseStyle }, client) {
+  if (language === "inst") {
+    const instrumental = await generateLyricsAndStyles({ direction, mode: "instrumental" }, client);
+    return {
+      language,
+      title: instrumental.title,
+      lyrics: instrumental.lyrics,
+      style: instrumental.styles[0]?.prompt ?? "",
+    };
+  }
+  const translated = await translateLyrics({ title, lyrics, language }, client);
+  return {
+    language,
+    title: translated.title || `${title} (${LANGUAGE_LABELS[language]})`,
+    lyrics: translated.lyrics,
+    // Same musical style, minus the word that would tell SongYUE2 to sing Korean again.
+    style: neutralizeStyleLanguage(baseStyle, language),
+  };
 }
 
 function enqueue(jobManager, request) {
@@ -179,8 +198,4 @@ function clampCount(value) {
   const number = Number(value);
   if (!Number.isFinite(number)) return 1;
   return Math.min(100, Math.max(1, Math.floor(number)));
-}
-
-function normalizeAccountIds(input) {
-  return Array.isArray(input) ? input.filter((item) => typeof item === "string" && item.trim()) : [];
 }

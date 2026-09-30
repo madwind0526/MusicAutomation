@@ -2596,3 +2596,12 @@ input[type="range"]::-webkit-slider-thumb {
   align-items: center;
   gap: 5px;
 }
+
+.player-title-error {
+  color: var(--red);
+}
+
+.player-button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}

@@ -182,21 +182,28 @@ function AudioBar({ src, title }: { src: string; title: string }) {
   const [playing, setPlaying] = useState(false);
   const [duration, setDuration] = useState(0);
   const [current, setCurrent] = useState(0);
+  const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
 
+  const readDuration = () => {
+    const audio = audioRef.current;
+    if (audio && Number.isFinite(audio.duration)) setDuration(audio.duration);
+  };
+
+  // The events are wired as props on the element instead of addEventListener in an effect: a local
+  // server answers so fast that the metadata can already be loaded before an effect runs, and a
+  // missed loadedmetadata left the length at "--:--" for good - the bar looked stuck loading and
+  // seeking never worked. The effect below only covers a song that finished loading before mount.
   useEffect(() => {
+    setStatus("loading");
+    setDuration(0);
+    setCurrent(0);
     const audio = audioRef.current;
     if (!audio) return;
-    const onTime = () => setCurrent(audio.currentTime);
-    const onMeta = () => setDuration(Number.isFinite(audio.duration) ? audio.duration : 0);
-    const onEnd = () => { setPlaying(false); setCurrent(0); };
-    audio.addEventListener("timeupdate", onTime);
-    audio.addEventListener("loadedmetadata", onMeta);
-    audio.addEventListener("ended", onEnd);
-    return () => {
-      audio.removeEventListener("timeupdate", onTime);
-      audio.removeEventListener("loadedmetadata", onMeta);
-      audio.removeEventListener("ended", onEnd);
-    };
+    if (audio.error) setStatus("error");
+    else if (audio.readyState >= 1) {
+      readDuration();
+      if (audio.readyState >= 3) setStatus("ready");
+    }
   }, [src]);
 
   const toggle = () => {
@@ -220,11 +227,27 @@ function AudioBar({ src, title }: { src: string; title: string }) {
 
   const ratio = duration > 0 ? current / duration : 0;
   const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, "0")}`;
+  const label = status === "error" ? "재생할 수 없는 파일입니다" : status === "loading" ? "불러오는 중..." : title;
 
   return <>
-    <audio ref={audioRef} src={src} autoPlay preload="metadata" onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} />
+    <audio
+      ref={audioRef}
+      src={src}
+      autoPlay
+      preload="auto"
+      onPlay={() => setPlaying(true)}
+      onPause={() => setPlaying(false)}
+      onLoadedMetadata={readDuration}
+      onDurationChange={readDuration}
+      onTimeUpdate={(event) => setCurrent(event.currentTarget.currentTime)}
+      onCanPlay={() => setStatus("ready")}
+      onPlaying={() => setStatus("ready")}
+      onWaiting={() => setStatus("loading")}
+      onError={() => { setStatus("error"); setPlaying(false); }}
+      onEnded={() => { setPlaying(false); setCurrent(0); }}
+    />
     <div className="song-player">
-      <button type="button" className="player-button" onClick={toggle} aria-label={playing ? "일시정지" : "재생"}>
+      <button type="button" className="player-button" onClick={toggle} aria-label={playing ? "일시정지" : "재생"} disabled={status === "error"}>
         {playing ? <Pause className="player-icon" /> : <Play className="player-icon" />}
       </button>
       <span className="player-time">{clock(current)}</span>
@@ -232,7 +255,7 @@ function AudioBar({ src, title }: { src: string; title: string }) {
         <div className="player-track-fill" style={{ width: `${ratio * 100}%` }} />
       </div>
       <span className="player-time">{duration ? clock(duration) : "--:--"}</span>
-      <span className="player-title">{title}</span>
+      <span className={`player-title${status === "error" ? " player-title-error" : ""}`}>{label}</span>
     </div>
   </>;
 }

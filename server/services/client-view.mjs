@@ -1,0 +1,153 @@
+// Translators between the flat JSON contract the browser speaks (src/types.ts) and the nested
+// shapes the server services persist. Keeping the two apart means a change to the on-disk settings
+// layout never has to ripple into the React components.
+
+const PROVIDER_TO_SERVER = {
+  none: "none",
+  ollama: "ollama",
+  openai: "openai",
+  anthropic: "anthropic",
+  google: "gemini",
+  "openai-compatible": "openai",
+  // CLI providers keep their own id on both sides - no translation needed.
+  "claude-cli": "claude-cli",
+  "opencode-cli": "opencode-cli",
+};
+
+function trimOrEmpty(value) {
+  return typeof value === "string" ? value.trim() : "";
+}
+
+export function toClientSettings(settings, env = process.env) {
+  return {
+    songyueApiUrl: settings.songYueApiUrl,
+    llmProvider: settings.llm.provider,
+    llmModel: settings.llm.model,
+    llmApiKey: "",
+    llmApiKeyStored: Boolean(settings.llm.apiKey),
+    llmBaseUrl: settings.llm.endpoint,
+    youtubeAccounts: settings.youtube.accounts.map((account) => ({
+      id: account.id,
+      name: account.label,
+      channelName: account.channelTitle || account.label,
+      channelId: account.channelId,
+      selected: account.selected,
+      connected: Boolean(account.hasOAuthCredentials ?? (account.clientId && account.refreshToken)),
+    })),
+    youtubePrivacyStatus: settings.youtube.privacyStatus,
+    // The stored value wins so the settings page reflects what was actually saved; the env var is
+    // only the initial default when nothing has been chosen yet.
+    outputRoot: settings.outputRoot || env.MUSIC_OUTPUT_ROOT || "",
+  };
+}
+
+export function fromClientSettings(input = {}) {
+  const accounts = Array.isArray(input.youtubeAccounts) ? input.youtubeAccounts : [];
+  return {
+    songYueApiUrl: input.songyueApiUrl,
+    outputRoot: input.outputRoot,
+    llm: {
+      provider: PROVIDER_TO_SERVER[input.llmProvider] ?? "none",
+      endpoint: input.llmBaseUrl,
+      model: input.llmModel,
+      apiKey: input.llmApiKey,
+    },
+    youtube: {
+      privacyStatus: input.youtubePrivacyStatus,
+      categoryId: "10",
+      accounts: accounts.map((account) => ({
+        id: account.id,
+        label: trimOrEmpty(account.channelName) || trimOrEmpty(account.name) || account.id,
+        channelId: trimOrEmpty(account.channelId),
+        selected: account.selected === true,
+      })),
+    },
+  };
+}
+
+const STATUS_MAP = {
+  queued: "queued",
+  running: "generating",
+  // The job manager flips back to "uploading" between a finished render and the next one, so this
+  // state is visible in the UI and must not fall through to the queued default.
+  uploading: "uploading",
+  completed: "done",
+  failed: "failed",
+  cancelled: "failed",
+};
+
+function percent(completed, total) {
+  if (!total) return 0;
+  return Math.max(0, Math.min(100, Math.round((completed / total) * 100)));
+}
+
+export function toClientJob(job) {
+  const total = job.progress?.total ?? job.results.length;
+  const completed = job.progress?.completed ?? job.results.length;
+  const songs = job.results.map((result) => ({
+    sequence: result.sequence,
+    path: result.path,
+    fileName: result.fileName,
+    format: result.format,
+    warnings: result.warnings ?? [],
+    accountId: result.upload?.accountId ?? "",
+    accountName: result.upload?.accountLabel ?? "",
+    videoId: result.upload?.videoId ?? "",
+    url: result.upload?.url ?? "",
+    uploadError: result.upload?.error ?? "",
+  }));
+  const uploaded = songs.filter((song) => song.videoId);
+
+  return {
+    id: job.id,
+    title: job.title || job.selectedStyle?.value || "음악 생성 작업",
+    status: STATUS_MAP[job.status] ?? "queued",
+    progress: percent(completed, total),
+    count: total,
+    completed,
+    format: job.outputFormat,
+    mode: job.mode,
+    createdAt: job.createdAt,
+    songs,
+    uploads: uploaded.length,
+    accountName: uploaded.length ? [...new Set(uploaded.map((song) => song.accountName))].join(", ") : "",
+    error: job.error?.message ?? "",
+  };
+}
+
+export function toClientStyle(style) {
+  const prompt = trimOrEmpty(style.prompt);
+  return {
+    id: style.id,
+    genre: style.genre,
+    title: style.name,
+    description: prompt,
+    tags: style.genre ? [style.genre] : [],
+    prompt,
+  };
+}
+
+// The browser sends the four generated candidates plus the chosen index; SongYUE2 itself only
+// ever receives the single selected prompt string.
+export function toGenerationRequest(input = {}) {
+  const candidates = Array.isArray(input.styleCandidates)
+    ? input.styleCandidates.map((item) => trimOrEmpty(item.prompt ?? item)).filter(Boolean)
+    : [];
+  return {
+    title: trimOrEmpty(input.title) || undefined,
+    lyric: input.lyrics,
+    styles: candidates,
+    selectedStyleIndex: input.selectedStyleIndex ?? 0,
+    mode: input.mode,
+    count: input.count,
+    loraEnabled: input.useLora,
+    loraName: input.loraName,
+    loraStrength: input.loraStrength,
+    aiPolish: input.refine,
+    postprocess: input.postProcess,
+    postprocessPreset: input.postProcessPreset,
+    outputFormat: input.outputFormat,
+    outputRoot: trimOrEmpty(input.outputRoot) || undefined,
+    meta: { youtubeAccountIds: Array.isArray(input.youtubeAccountIds) ? input.youtubeAccountIds : [] },
+  };
+}

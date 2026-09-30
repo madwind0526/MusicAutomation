@@ -1,0 +1,540 @@
+import { SongYueError } from "../songyue/errors.mjs";
+import { readInstrumentalLyric } from "../songyue/request.mjs";
+import { CLI_PROVIDERS, isCliProvider, isCommandInstalled } from "./llm-cli.mjs";
+
+const DEFAULT_ENDPOINTS = {
+  anthropic: "https://api.anthropic.com/v1/messages",
+  openai: "https://api.openai.com/v1/responses",
+  gemini: "https://generativelanguage.googleapis.com/v1beta",
+  ollama: "http://127.0.0.1:11434"
+};
+
+// Every failure in this module is a setup, request, or model-output problem the user can see and
+// fix. They are raised as SongYueError so toPublicError passes the message through instead of
+// masking it as an unknown error.
+function llmError(message, { code = "LLM_ERROR", status = 400 } = {}) {
+  return new SongYueError(message, { code, status });
+}
+
+// The user approved a 355-character style prompt as the reference, and said a little over is fine
+// while a runaway prompt is not. So there are two numbers: a target the prompt asks for, and a
+// generous hard cap that only trips on a prompt that is genuinely out of hand.
+export const TARGET_STYLE_PROMPT_CHARS = 355;
+export const MAX_STYLE_PROMPT_CHARS = 500;
+
+// Total model calls allowed for one style, including the retry that feeds back the measured length.
+const MAX_STYLE_ATTEMPTS = 3;
+
+// Pulls the first complete {...} block out of a model answer. Models routinely wrap JSON in a
+// ```json fence and then add a sentence of commentary, so the first brace and the last brace of the
+// whole answer are not a safe pair. Walking the string and tracking string literals avoids grabbing
+// a brace that only appears inside the model's prose.
+function extractJsonObject(text) {
+  const candidates = [];
+  for (let i = 0; i < text.length; i += 1) {
+    if (text[i] !== "{") continue;
+    let depth = 0;
+    let inString = false;
+    let escaped = false;
+    for (let j = i; j < text.length; j += 1) {
+      const ch = text[j];
+      if (inString) {
+        if (escaped) escaped = false;
+        else if (ch === "\\") escaped = true;
+        else if (ch === '"') inString = false;
+        continue;
+      }
+      if (ch === '"') inString = true;
+      else if (ch === "{") depth += 1;
+      else if (ch === "}") {
+        depth -= 1;
+        if (depth === 0) {
+          candidates.push(text.slice(i, j + 1));
+          break;
+        }
+      }
+    }
+    if (candidates.length >= 3) break;
+  }
+  return candidates;
+}
+function parseJsonObject(text) {
+  const raw = String(text ?? "").trim();
+  const attempts = [raw, ...extractJsonObject(raw)];
+  for (const attempt of attempts) {
+    try {
+      const parsed = JSON.parse(attempt);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return parsed;
+    } catch {
+      // try the next candidate
+    }
+  }
+  throw llmError("LLM 응답에서 JSON 객체를 찾지 못했습니다.", { code: "LLM_RESPONSE_NOT_JSON", status: 502 });
+}
+
+async function parseFailure(response, provider) {
+  const body = await response.text().catch(() => "");
+  throw llmError(`${provider} LLM 호출에 실패했습니다 (${response.status}): ${body.slice(0, 200)}`, {
+    code: "LLM_UPSTREAM_ERROR",
+    status: 502,
+    details: { upstreamStatus: response.status }
+  });
+}
+
+export function createLlmClient(config, fetchImpl = globalThis.fetch) {
+  const provider = config?.provider ?? "none";
+  const model = config?.model;
+
+  // CLI providers borrow the credentials of the CLI the user is already signed in to, so they
+  // need neither an endpoint nor an API key.
+  if (isCliProvider(provider)) {
+    if (!isCommandInstalled(CLI_PROVIDERS[provider].command)) {
+      throw llmError(`${CLI_PROVIDERS[provider].command} 명령을 찾을 수 없습니다. CLI를 설치한 뒤 다시 시도해 주세요.`, {
+        code: "LLM_CLI_MISSING",
+        status: 400,
+      });
+    }
+    return {
+      provider,
+      complete(systemPrompt, userPrompt) {
+        return CLI_PROVIDERS[provider].ask(systemPrompt, userPrompt, { model });
+      },
+    };
+  }
+
+  const endpoint = config?.endpoint || DEFAULT_ENDPOINTS[provider];
+  const apiKey = config?.apiKey;
+
+  if (provider === "none") throw llmError("설정에서 LLM 제공업체를 선택해 주세요.", { code: "LLM_PROVIDER_MISSING", status: 400 });
+  if (!endpoint || !model) throw llmError("LLM 연결 주소와 모델을 설정해 주세요.", { code: "LLM_ENDPOINT_MISSING", status: 400 });
+  if (provider !== "ollama" && !apiKey) throw llmError("선택한 LLM의 API 키를 설정해 주세요.", { code: "LLM_API_KEY_MISSING", status: 400 });
+
+  return {
+    provider,
+    async complete(systemPrompt, userPrompt) {
+      let url = endpoint;
+      let headers = { "Content-Type": "application/json" };
+      let body;
+
+      if (provider === "anthropic") {
+        headers = { ...headers, "x-api-key": apiKey, "anthropic-version": "2023-06-01" };
+        body = { model, max_tokens: 4096, system: systemPrompt, messages: [{ role: "user", content: userPrompt }] };
+      } else if (provider === "openai") {
+        headers = { ...headers, Authorization: `Bearer ${apiKey}` };
+        body = { model, store: false, instructions: systemPrompt, input: userPrompt };
+      } else if (provider === "gemini") {
+        url = `${endpoint.replace(/\/$/, "")}/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+        body = {
+          systemInstruction: { parts: [{ text: systemPrompt }] },
+          contents: [{ role: "user", parts: [{ text: userPrompt }] }],
+          generationConfig: { responseMimeType: "application/json" }
+        };
+      } else if (provider === "ollama") {
+        url = new URL("/api/chat", endpoint).toString();
+        body = {
+          model,
+          stream: false,
+          messages: [
+            { role: "system", content: systemPrompt },
+            { role: "user", content: userPrompt }
+          ],
+          options: { num_ctx: 8192 },
+          keep_alive: "30m"
+        };
+      } else {
+        throw llmError("지원하지 않는 LLM 제공업체입니다.", { code: "LLM_PROVIDER_UNSUPPORTED", status: 400 });
+      }
+
+      const response = await fetchImpl(url, { method: "POST", headers, body: JSON.stringify(body) });
+      if (!response.ok) await parseFailure(response, provider);
+      const payload = await response.json();
+      if (provider === "anthropic") return (payload.content ?? []).map((item) => item.text ?? "").join("");
+      if (provider === "openai") {
+        if (typeof payload.output_text === "string") return payload.output_text;
+        return (payload.output ?? []).flatMap((item) => item.content ?? []).map((item) => item.text ?? "").join("");
+      }
+      if (provider === "gemini") return payload.candidates?.[0]?.content?.parts?.map((item) => item.text ?? "").join("") ?? "";
+      return payload.message?.content ?? "";
+    }
+  };
+}
+
+// Every prompt sent to a model is in English, so the instructions stay unambiguous. Only the
+// output the user reads or hears is Korean: the title and the lyrics.
+// The provider order the user asked for: Claude CLI first, then OpenCode CLI, then a local Ollama.
+// Each one is only used if it is actually usable, so a missing CLI or a stopped Ollama is skipped
+// silently instead of surfacing as an error.
+export const LLM_FALLBACK_ORDER = ["claude-cli", "opencode-cli", "ollama"];
+
+/**
+ * Builds a client that tries each provider in turn and returns the first answer that works.
+ * The provider chosen in Settings is tried before the chain, so an explicit choice is never
+ * bypassed; "none" means "just use the fallback chain".
+ */
+export function createFallbackLlmClient(config, { onFallback } = {}) {
+  const chain = [];
+  if (config?.provider && config.provider !== "none") chain.push(config);
+  for (const provider of LLM_FALLBACK_ORDER) {
+    if (chain.some((entry) => entry.provider === provider)) continue;
+    chain.push({ ...config, provider, endpoint: provider === "ollama" ? config?.endpoint : "", model: provider === "ollama" ? config?.model : "" });
+  }
+
+  // Building a client throws when the provider is not configured at all, so unusable entries are
+  // dropped here and the reason is remembered for the final error message.
+  const clients = [];
+  const skipped = [];
+  for (const entry of chain) {
+    try {
+      clients.push({ provider: entry.provider, client: createLlmClient(entry) });
+    } catch (error) {
+      skipped.push(`${entry.provider} (${error.message})`);
+    }
+  }
+  if (!clients.length) {
+    throw llmError(
+      `사용할 수 있는 LLM이 없습니다.${skipped.length ? ` ${skipped.join(", ")}` : ""}`,
+      { code: "LLM_NO_PROVIDER_AVAILABLE", status: 400 },
+    );
+  }
+
+  return createChainClient(clients, onFallback);
+}
+
+/**
+ * Runs one completion against an ordered list of `{ provider, client }` entries and returns the
+ * first success. Split out from createFallbackLlmClient so the ordering can be tested with stubs
+ * instead of real CLI subprocesses.
+ */
+export function createChainClient(entries, onFallback) {
+  return {
+    provider: entries[0].provider,
+    providers: entries.map((entry) => entry.provider),
+    async complete(systemPrompt, userPrompt) {
+      const failures = [];
+      for (const [index, entry] of entries.entries()) {
+        if (index > 0) onFallback?.({ from: entries[index - 1].provider, to: entry.provider, failures });
+        try {
+          return await entry.client.complete(systemPrompt, userPrompt);
+        } catch (error) {
+          failures.push(`${entry.provider}: ${toFailureText(error)}`);
+        }
+      }
+      throw llmError(`모든 LLM이 실패했습니다: ${failures.join(" / ")}`, {
+        code: "LLM_ALL_PROVIDERS_FAILED",
+        status: 502,
+      });
+    },
+  };
+}
+
+function toFailureText(error) {
+  const text = String(error?.message ?? error ?? "");
+  // The message is already trimmed to 200 characters upstream; one line keeps the summary readable.
+  return text.replace(/\s+/g, " ").slice(0, 160);
+}
+
+const LYRIC_SYSTEM_PROMPT = `You are a Korean pop songwriter who also writes prompts for SongYUE2.
+Answer with one JSON object only, no commentary and no code fence.
+
+Rules:
+- Write "title" in natural Korean, as a short song title.
+- Write "lyrics" in natural Korean, the way a Korean singer would actually sing it.
+- Use English section tags in the lyrics: [Intro], [Verse], [Pre-Chorus], [Chorus], [Post-Chorus], [Bridge], [Outro].
+- Put each tag on its own line, followed by a blank line before the next tag.
+- Keep the lyrics singable: consistent syllable counts per line, no prose paragraphs, no annotations.`;
+
+// The user approved this shape and length for every style prompt, so the model is shown it verbatim.
+// genre / name / prompt are all English: the style text is what SongYUE2 reads and what gets saved
+// into {serial}-style.txt, and the user asked for it in English.
+const STYLE_FORMAT_EXAMPLE =
+  "Style: Korean acoustic folk ballad with warm vocals, Fingerstyle acoustic guitar and light percussion create a gentle, storytelling atmosphere, " +
+  "Vocals are intimate, natural, with spoken-like delivery in the intro, Tempo medium-slow, emphasizing sincerity and simplicity, " +
+  "Mood: nostalgic, reflective, like sharing quiet thoughts while walking around a lake";
+
+// One style per song for now. The array shape is kept so going back to several options later is a
+// prompt change plus a count change, not a data model rewrite.
+export const STYLE_COUNT = 1;
+
+const STYLE_SYSTEM_PROMPT = `You are a music producer who writes SongYUE2 style prompts.
+Answer with one JSON object only, no commentary and no code fence.
+
+Rules:
+- Put exactly 1 style in "styles": the single best fit for the lyrics you are given.
+- Write "genre", "name" and "prompt" in English.
+- Aim for about ${TARGET_STYLE_PROMPT_CHARS} characters, roughly 45 to 55 words. Staying near that is what matters; a little over is fine, but do not run past ${MAX_STYLE_PROMPT_CHARS} characters.
+- Keep only these four comma separated clauses, keeping the labels exactly as "Style:", "Vocals are", "Tempo" and "Mood:":
+  Style: <genre> with <vocal character>, <instrumentation> create(s) a <atmosphere>, Vocals are <vocal delivery detail>, Tempo <tempo>, <what the tempo emphasises>, Mood: <mood, optionally compared to a scene or image>
+- Write "Tempo" as its own clause with no colon, and always write the vocal clause as "Vocals are", never "Vocals:".
+- One short clause per label. No extra clauses, no lists, no production notes, no second sentence, and do not repeat the genre.
+- Use this example as the reference for the structure and for the length (355 characters, 47 words):
+  ${STYLE_FORMAT_EXAMPLE}`;
+
+/**
+ * The four labels are the contract with SongYUE2, and a real run showed the model writing
+ * "Vocals:" and "Tempo:" instead. Rewriting those two spellings keeps the saved style file and the
+ * saved example identical, so the prompt does not depend on the model obeying punctuation.
+ */
+export function normalizeStyleLabels(prompt) {
+  return String(prompt)
+    .replace(/\bVocals\s*:\s*/gi, "Vocals are ")
+    .replace(/\bVocal\s*:\s*/gi, "Vocals are ")
+    .replace(/\bVocal delivery\s*:\s*/gi, "Vocals are ")
+    .replace(/\bTempo\s*:\s*/gi, "Tempo ")
+    .replace(/\bMood\s*:\s*/gi, "Mood: ")
+    .replace(/\bStyle\s*:\s*/gi, "Style: ")
+    .replace(/[ \t]{2,}/g, " ")
+    .trim();
+}
+
+/**
+ * Cuts an over-long prompt at a word boundary so a stubborn model cannot block generation. The
+ * structure keeps whatever clauses fit, which is still a usable SongYUE2 prompt.
+ */
+function trimStylePrompt(prompt) {
+  if (prompt.length <= MAX_STYLE_PROMPT_CHARS) return prompt;
+  const kept = prompt.slice(0, MAX_STYLE_PROMPT_CHARS);
+  const lastSpace = kept.lastIndexOf(" ");
+  const head = (lastSpace > MAX_STYLE_PROMPT_CHARS * 0.6 ? kept.slice(0, lastSpace) : kept).replace(/[\s,;:-]+$/, "");
+  const lastComma = head.lastIndexOf(",");
+  return `${(lastComma > head.length * 0.5 ? head.slice(0, lastComma) : head).trim()}.`;
+}
+
+function normalizeStyles(input) {
+  if (!Array.isArray(input) || input.length !== STYLE_COUNT) {
+    throw llmError(`LLM이 정확히 ${STYLE_COUNT}개의 스타일을 만들지 못했습니다.`, { code: "LLM_STYLE_COUNT_INVALID", status: 502 });
+  }
+  const styles = input.map((item, index) => ({
+    id: String(item?.id || `style-${index + 1}`),
+    genre: String(item?.genre || "").trim(),
+    name: String(item?.name || item?.genre || `스타일 ${index + 1}`).trim(),
+    prompt: normalizeStyleLabels(item?.prompt || "")
+  }));
+  if (styles.some((item) => !item.genre || !item.prompt)) {
+    throw llmError("LLM 스타일 응답에 장르 또는 프롬프트가 없습니다.", { code: "LLM_STYLE_FIELD_MISSING", status: 502 });
+  }
+  return styles;
+}
+
+async function createStyles({ direction, title, source, mode }, client) {
+  const ask = (retryNote) =>
+    client.complete(
+      STYLE_SYSTEM_PROMPT,
+      `Create 1 style that suits the original direction and the ${mode === "instrumental" ? "instrumental arrangement" : "lyrics"}.
+Original direction: ${direction}
+Song title: ${title}
+${mode === "instrumental" ? "Instrumental arrangement" : "Lyrics"}:
+${source}
+JSON shape: {"styles":[{"id":"style-1","genre":"English genre","name":"English style name","prompt":"${STYLE_FORMAT_EXAMPLE}"}]}
+${retryNote}`
+    );
+
+  // Models routinely answer with a fence plus commentary, the wrong option count, or a prompt that
+  // runs long. Re-asking with the failure spelled out - including the measured length - fixes that
+  // most of the time without the user seeing anything. MAX_STYLE_ATTEMPTS is a fixed bound: growing
+  // the notice list per attempt makes the loop condition chase its own tail.
+  let best = null;
+  let lastError = null;
+  for (let attempt = 0; attempt < MAX_STYLE_ATTEMPTS; attempt += 1) {
+    let parsed;
+    try {
+      parsed = normalizeStyles(parseJsonObject(await ask(attempt === 0 ? "" : retryNote(best, lastError, attempt))).styles);
+    } catch (error) {
+      lastError = error;
+      continue;
+    }
+    if (!parsed.some((item) => item.prompt.length > MAX_STYLE_PROMPT_CHARS)) return parsed;
+    // Keep the shortest attempt so a failure to shorten still leaves the best result available.
+    if (!best || parsed[0].prompt.length < best.prompt.length) best = parsed[0];
+  }
+
+  if (best) return [{ ...best, prompt: trimStylePrompt(best.prompt) }];
+  // Nothing usable came back at all, so surface the model's own failure.
+  throw lastError ?? llmError("LLM이 스타일을 만들지 못했습니다.", { code: "LLM_STYLE_FAILED", status: 502 });
+}
+
+function retryNote(best, lastError, attempt) {
+  const notices = [
+    "",
+    `Your previous answer was rejected. Output the JSON object only, with exactly ${STYLE_COUNT} style.`
+  ];
+  if (best) {
+    notices.push(
+      `Your prompt was ${best.prompt.length} characters, over the ${MAX_STYLE_PROMPT_CHARS} limit. ` +
+        `Rewrite it under ${MAX_STYLE_PROMPT_CHARS} characters (about ${Math.round(MAX_STYLE_PROMPT_CHARS / 7.5)} words) ` +
+        "using only the four labelled clauses, with no extra clauses."
+    );
+  }
+  if (lastError) notices.push(`Your previous answer was rejected (${lastError.code}). Follow every rule again and answer.`);
+  return notices[Math.min(attempt, notices.length - 1)];
+}
+
+export async function generateLyricsAndStyles({ direction, mode = "melody" }, client) {
+  const cleanDirection = String(direction ?? "").trim();
+  if (!cleanDirection) throw llmError("만들고 싶은 노래의 방향을 입력해 주세요.", { code: "LLM_DIRECTION_REQUIRED", status: 400 });
+  if (!new Set(["melody", "instrumental"]).has(mode)) {
+    throw llmError("노래 모드는 melody 또는 instrumental이어야 합니다.", { code: "LLM_MODE_INVALID", status: 400 });
+  }
+
+  let title;
+  let lyrics;
+  let instrumentalPrompt = "";
+
+  if (mode === "instrumental") {
+    const response = parseJsonObject(
+      await client.complete(
+        LYRIC_SYSTEM_PROMPT,
+        `Design an instrumental piece for the direction below. Never write any sung or vocal words.
+Direction: ${cleanDirection}
+JSON shape: {"title":"Korean title","instrumentalPrompt":"English prompt describing instrumentation, arrangement, mood and rhythm"}`
+      )
+    );
+    title = String(response.title ?? "").trim();
+    instrumentalPrompt = String(response.instrumentalPrompt ?? "").trim();
+    // The same template the SongYUE2 request sends, so the saved sidecar and the library show the
+    // real section structure instead of a bare "[Instrumental]" marker.
+    lyrics = readInstrumentalLyric();
+    if (!title || !instrumentalPrompt) {
+      throw llmError("LLM 연주곡 응답에 제목 또는 연주 프롬프트가 없습니다.", { code: "LLM_INSTRUMENTAL_INCOMPLETE", status: 502 });
+    }
+  } else {
+    const response = parseJsonObject(
+      await client.complete(
+        LYRIC_SYSTEM_PROMPT,
+        `Write finished, high quality Korean lyrics for the direction below.
+Direction: ${cleanDirection}
+JSON shape: {"title":"Korean title","lyrics":"Korean lyrics including the English section tags"}`
+      )
+    );
+    title = String(response.title ?? "").trim();
+    lyrics = String(response.lyrics ?? "").trim();
+    if (!title || !lyrics || !/[가-힣]/.test(lyrics)) {
+      throw llmError("LLM이 유효한 한국어 가사를 만들지 못했습니다.", { code: "LLM_LYRICS_INVALID", status: 502 });
+    }
+  }
+
+  const styles = await createStyles({ direction: cleanDirection, title, source: mode === "instrumental" ? instrumentalPrompt : lyrics, mode }, client);
+
+  return { title, mode, lyrics, instrumentalPrompt, styles };
+}
+
+/** Languages the create page can additionally render the same song in. */
+export const TRANSLATION_LANGUAGES = Object.freeze(["en", "ja"]);
+
+const LANGUAGE_NAMES = Object.freeze({ en: "English", ja: "Japanese" });
+
+/**
+ * Fallback topics used when the LLM call fails. The random button has to produce a direction even
+ * with no model reachable, otherwise the button silently does nothing.
+ */
+const FALLBACK_DIRECTIONS = Object.freeze([
+  "비 오는 새벽, 창가에 앉아 지나온 계절을 떠올리는 조용한 노래",
+  "퇴근길 전철에서 혼자 서서 보내는 하루에 대한 노래",
+  "해돋이를 보며 문득 생각나는 오래된 친구에게 건네는 노래",
+  "어릴 적 동네 뒷골목으로 걸어가는 밤, 친구에게 보내는 편지 같은 노래",
+  "겨울 바다 건너 편지 한 통을 기다리는 사람의 노래",
+  "첫눈 오는 날 버스 정류장에서 처음 마주친 사람에게 하는 노래",
+  "이사를 앞둔 밤, 비어가는 방을 정리하며 마음 놓는 노래",
+  "무더위 쉼터에 우산 없이 누워 올려다본 여름 하늘에 대한 노래",
+]);
+
+/**
+ * Picks a song idea. The user asked for a topic of their own when the direction box has text, and
+ * an invented one when it is empty, so this is only called for the empty case.
+ */
+export async function pickRandomDirection({ mode = "melody" } = {}, client) {
+  const kind = mode === "instrumental" ? "an instrumental piece" : "a song with vocals";
+  try {
+    const response = parseJsonObject(
+      await client.complete(
+        `You invent fresh Korean song ideas. Answer with one JSON object only, no commentary and no code fence.
+Write "direction" in Korean as two or three sentences: a scene, an emotion, and a small concrete detail.
+Leave the genre, tempo and vocal type undecided, because a separate step decides the style.`,
+        `Invent one song direction for ${kind}. Make it different from clichés: no rain, no parting, no midnight drive.
+JSON shape: {"direction":"Korean song direction"}`
+      )
+    );
+    const direction = String(response.direction ?? "").trim();
+    if (direction) return direction;
+  } catch {
+    // Falling through to the built-in list keeps the button useful when no model answers.
+  }
+  const index = Math.floor(Math.random() * FALLBACK_DIRECTIONS.length);
+  return FALLBACK_DIRECTIONS[index];
+}
+
+const TRANSLATION_SYSTEM_PROMPT = `You translate Korean song lyrics.
+Answer with one JSON object only, no commentary and no code fence.
+
+Rules:
+- Translate the lyrics and the title into the requested language.
+- Keep every bracketed section tag exactly as it is, in English and in the same order, for example [Verse 1], [Chorus], [Bridge].
+- Keep the same line breaks and the same number of lines.
+- Singable, not literal: keep the meaning and the syllable feel rather than translating word by word.
+- Add no section tags that were not in the source, and leave no Korean text behind except inside a section tag.`;
+
+const TRANSLATION_LANGUAGE_SCRIPT = Object.freeze({ en: /[A-Za-z]/, ja: /[぀-ヿ一-鿿]/ });
+
+/**
+ * Translates a finished Korean song so the same style can be rendered in another language. The
+ * target script is verified because a Korean echo would render the identical vocal again.
+ */
+export async function translateLyrics({ title, lyrics, language }, client) {
+  const target = String(language ?? "").trim().toLowerCase();
+  if (!TRANSLATION_LANGUAGES.includes(target)) {
+    throw llmError(`번역 언어가 올바르지 않습니다. (${language})`, { code: "LLM_TRANSLATION_LANGUAGE_INVALID", status: 400 });
+  }
+  const source = String(lyrics ?? "").trim();
+  if (!source) throw llmError("번역할 가사가 없습니다.", { code: "LLM_LYRICS_REQUIRED", status: 400 });
+
+  const name = LANGUAGE_NAMES[target];
+  const response = parseJsonObject(
+    await client.complete(
+      TRANSLATION_SYSTEM_PROMPT,
+      `Translate the Korean song below into ${name}.
+Original title: ${String(title ?? "").trim() || "untitled"}
+Original lyrics:
+${source}
+JSON shape: {"title":"${name} title","lyrics":"${name} lyrics with the same English section tags"}`
+    )
+  );
+
+  const translated = String(response.lyrics ?? "").trim();
+  const translatedTitle = String(response.title ?? "").trim();
+  if (!translated) {
+    throw llmError(`${name} 번역 결과가 비어 있습니다.`, { code: "LLM_TRANSLATION_EMPTY", status: 502 });
+  }
+  if (!TRANSLATION_LANGUAGE_SCRIPT[target].test(translated)) {
+    throw llmError(`${name} 번역 결과에 해당 언어의 문자가 없습니다.`, { code: "LLM_TRANSLATION_NOT_TRANSLATED", status: 502 });
+  }
+  return { language: target, title: translatedTitle, lyrics: translated };
+}
+
+/**
+ * SongYUE2 reads the style text literally, so a style that says "Korean ... vocal" would fight an
+ * English or Japanese lyric. Naming the lyric language is dropped for translations while the musical
+ * description is left exactly as the user chose it.
+ */
+export function neutralizeStyleLanguage(prompt, language) {
+  if (language === "ko") return String(prompt);
+  return String(prompt)
+    .replace(/\b(?:Korean|Korea)\s+(dream\s+pop|pop|ballad|folk|rock|r&b|indie|acoustic|trap|soul|metal|house|lo-fi)\b/gi, "$1")
+    .replace(/\bKoreans?\b/gi, "the artist")
+    .replace(/([,，])\s*([,，])/g, "$1")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+}
+
+// Re-styles an existing set of lyrics without regenerating them. Called when the user has already
+// written or edited lyrics by hand and only wants new style options for them.
+export async function generateStylesForLyrics({ direction, title, lyrics, mode = "melody" }, client) {
+  const cleanLyrics = String(lyrics ?? "").trim();
+  if (!cleanLyrics) throw llmError("스타일을 만들 가사를 입력해 주세요.", { code: "LLM_LYRICS_REQUIRED", status: 400 });
+  if (mode === "instrumental") {
+    throw llmError("연주곡 모드에서는 가사 대신 연주 프롬프트로 스타일을 만듭니다.", { code: "LLM_MODE_INVALID", status: 400 });
+  }
+  const styles = await createStyles(
+    { direction: String(direction ?? "").trim(), title: String(title ?? "").trim() || "제목 미정", source: cleanLyrics, mode },
+    client
+  );
+  return { title: String(title ?? "").trim(), mode, lyrics: cleanLyrics, styles };
+}

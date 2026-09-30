@@ -1,0 +1,392 @@
+import { useMemo, useState } from "react";
+import { Check, ChevronDown, FileAudio, FolderOpen, LoaderCircle, RefreshCw, Shuffle, Sparkles, WandSparkles } from "lucide-react";
+import { api } from "../api";
+import type { AppSettings, GenerationJob, GenerationRequest, OutputFormat, SongLanguage, SongMode, SongTranslation, StyleOption } from "../types";
+import { LANGUAGE_LABELS, SONG_LANGUAGES } from "../types";
+import { Toggle } from "../components/Toggle";
+
+const exampleStyles: StyleOption[] = [
+  { id: "style-1", genre: "DREAM POP", title: "별빛 드림 팝", description: "공기감 있는 여성 보컬과 넓은 신스 패드, 잔잔하게 밀려오는 후렴", tags: ["92 BPM", "여성 보컬", "몽환적"], prompt: "Style: Korean dream pop, airy female vocal over wide synth pads, Vocals are floating, breathy and weightless, Tempo slow at 92 BPM, Mood: shimmering, weightless, like starlight spreading over still water" },
+];
+
+const sampleLyrics = `[Verse 1]\n낯선 새벽 끝에 번지는 불빛\n조용히 마음을 깨우는 노래\n\n[Pre-Chorus]\n멀리 돌아온 시간 너머로\n우리의 계절이 다시 피어나\n\n[Chorus]\n별빛을 따라 너에게 갈게\n흐려진 꿈도 선명해지게\n오늘의 마음을 멜로디에 담아\n다시 시작해, 너와 나`;
+
+const sampleInstrumental = `보컬 없이 기타와 신스가 중심이 됩니다.\n\n[Intro] 아르페지오 기타 아웃트로\n[Verse] 클린 기타와 딥 신스 패드\n[Chorus] 일렉트릭 기타 리드, 드럼 인\n[Outro] 페이드 아웃`;
+
+// The server runs these in one request, so the label advances on a timer while it waits.
+const AUTO_STEP_ORDER = [
+  "주제를 고르는 중",
+  "가사를 만드는 중",
+  "스타일을 만드는 중",
+  "한국어 곡을 생성하는 중",
+  "번역하고 추가 곡을 생성하는 중",
+  "업로드를 기다리는 중",
+];
+
+interface CreatePageProps {
+  settings: AppSettings;
+  onJobsCreated: (jobs: GenerationJob[]) => void;
+  onOpenSettings: () => void;
+}
+
+/** Everything the generation request is built from, so a caller can submit a prepared result
+ *  before React has flushed the state updates that would fill the form. */
+interface SongForm {
+  direction: string;
+  title: string;
+  lyrics: string;
+  styles: StyleOption[];
+  selectedStyleIndex: number;
+  baseStyle: string;
+  translations: SongTranslation[];
+  mode: SongMode;
+}
+
+export function CreatePage({ settings, onJobsCreated, onOpenSettings }: CreatePageProps) {
+  const [direction, setDirection] = useState("");
+  const [title, setTitle] = useState("");
+  const [mode, setMode] = useState<SongMode>("melody");
+  const [lyrics, setLyrics] = useState("");
+  const [styles, setStyles] = useState<StyleOption[]>([]);
+  const [selectedStyleIndex, setSelectedStyleIndex] = useState(0);
+  const [useLora, setUseLora] = useState(false);
+  const [loraName, setLoraName] = useState("");
+  const [loraStrength, setLoraStrength] = useState(0.7);
+  const [refine, setRefine] = useState(true);
+  const [postProcess, setPostProcess] = useState(true);
+  const [preset, setPreset] = useState("mastering-1");
+  const [format, setFormat] = useState<OutputFormat>("mp4");
+  const [outputRoot, setOutputRoot] = useState(settings.outputRoot);
+  const [count, setCount] = useState(1);
+  const [languages, setLanguages] = useState<SongLanguage[]>(["ko"]);
+  const [baseStyle, setBaseStyle] = useState("");
+  const [translations, setTranslations] = useState<SongTranslation[]>([]);
+  const [working, setWorking] = useState<"lyrics" | "styles" | "submit" | "auto" | null>(null);
+  const [autoStep, setAutoStep] = useState("");
+  const [message, setMessage] = useState("");
+
+  const selectedAccounts = useMemo(() => settings.youtubeAccounts.filter((account) => account.selected && account.connected), [settings.youtubeAccounts]);
+  const canMakeStyles = mode === "instrumental" ? Boolean(direction.trim()) : Boolean(lyrics.trim());
+  const extraLanguages = languages.filter((item) => item !== "ko");
+
+  function toggleLanguage(language: SongLanguage) {
+    setLanguages((current) => {
+      if (language === "ko") return current;
+      return current.includes(language) ? current.filter((item) => item !== language) : [...current, language];
+    });
+  }
+
+  async function makeLyrics() {
+    if (!direction.trim()) return setMessage("먼저 만들고 싶은 노래의 방향을 입력해 주세요.");
+    setWorking("lyrics");
+    setMessage("");
+    try {
+      const result = await api.generateLyrics(direction, mode);
+      setLyrics(result.lyrics);
+      setTitle(result.title);
+      if (result.styles?.length) {
+        setStyles(result.styles);
+        setSelectedStyleIndex(0);
+      }
+    } catch {
+      setLyrics(mode === "instrumental" ? sampleInstrumental : sampleLyrics);
+      setMessage("서버에 연결할 수 없어 미리보기 가사를 만들었습니다.");
+    } finally {
+      setWorking(null);
+    }
+  }
+
+  async function makeStyles() {
+    if (!canMakeStyles) return setMessage("가사를 만들거나 곡의 방향을 입력해 주세요.");
+    setWorking("styles");
+    setMessage("");
+    try {
+      const result = await api.generateStyles(direction, lyrics, mode, title);
+      setStyles(result.styles);
+      setSelectedStyleIndex(0);
+      if (result.title) setTitle(result.title);
+    } catch {
+      setStyles(exampleStyles);
+      setSelectedStyleIndex(0);
+      setMessage("서버에 연결할 수 없어 예시 스타일 4개를 표시합니다.");
+    } finally {
+      setWorking(null);
+    }
+  }
+
+  /**
+   * Picks a topic when the direction box is empty, fills in the lyrics, the style and the
+   * translations, then generates and uploads straight away - the form is filled too, so the
+   * prepared result stays reviewable on screen while the songs are rendering.
+   */
+  async function makeRandom() {
+    setWorking("auto");
+    setMessage("");
+    setAutoStep("주제를 고르는 중");
+    const stepTimer = window.setInterval(() => {
+      setAutoStep((current) => {
+        const index = AUTO_STEP_ORDER.indexOf(current);
+        return AUTO_STEP_ORDER[Math.min(Math.max(index, 0) + 1, AUTO_STEP_ORDER.length - 1)];
+      });
+    }, 9000);
+    try {
+      const result = await api.prepareSong({ direction, mode, languages });
+      // The snapshot is what gets submitted: React has not flushed the setters below yet, so
+      // reading the state variables here would still yield the previous, empty values.
+      const form: SongForm = {
+        direction: result.direction,
+        title: result.title,
+        lyrics: result.lyrics,
+        styles: result.styles,
+        selectedStyleIndex: 0,
+        baseStyle: result.baseStyle,
+        translations: result.translations,
+        mode: result.mode,
+      };
+      setDirection(form.direction);
+      setTitle(form.title);
+      setLyrics(form.lyrics);
+      setStyles(form.styles);
+      setBaseStyle(form.baseStyle);
+      setTranslations(form.translations);
+      setSelectedStyleIndex(form.selectedStyleIndex);
+      if (form.mode !== mode) setMode(form.mode);
+      const failed = result.skipped.map((item) => `${LANGUAGE_LABELS[item.language]}: ${item.error}`).join(" / ");
+      setMessage([
+        result.directionPicked ? "주제를 골랐습니다." : "방향대로 준비했습니다.",
+        failed ? `번역 실패: ${failed}` : "",
+      ].filter(Boolean).join(" "));
+      // Preparing only took the first request; generation and upload run from here without a
+      // second click, which is the whole point of the random button.
+      window.clearInterval(stepTimer);
+      await runSubmit(form);
+    } catch (cause) {
+      setMessage(cause instanceof Error ? cause.message : "가사와 스타일을 준비하지 못했습니다.");
+    } finally {
+      window.clearInterval(stepTimer);
+      setWorking(null);
+      setAutoStep("");
+    }
+  }
+
+  function currentForm(): SongForm {
+    return { direction, title, lyrics, styles, selectedStyleIndex, baseStyle, translations, mode };
+  }
+
+  /** Renders the Korean song plus every checked language, then uploads each one. */
+  async function runSubmit(form: SongForm) {
+    const { direction: dir, title: ttl, lyrics: lyr, mode: songMode, styles: formStyles, baseStyle: formBase, translations: formTranslations } = form;
+    if (!dir.trim()) return setMessage("노래의 방향을 입력해 주세요.");
+    if (!formStyles.length) return setMessage("먼저 스타일을 만들어 주세요.");
+    if (useLora && !loraName.trim()) return setMessage("LoRA를 적용하려면 LoRA 이름을 입력해 주세요.");
+
+    // More than one language checked means the extra songs need translating, which is server work.
+    const wanted = languages.filter((item) => songMode === "melody" || item === "ko");
+    if (wanted.length > 1) {
+      setWorking("submit");
+      setMessage("");
+      setAutoStep("번역하고 곡을 생성하는 중");
+      try {
+        const result = await api.queueSong({
+          title: ttl.trim() || dir.trim().slice(0, 40),
+          lyrics: lyr,
+          baseStyle: formBase || formStyles[0].prompt,
+          mode: songMode,
+          languages: wanted,
+          translations: formTranslations,
+          useLora,
+          loraName,
+          loraStrength,
+          refine,
+          postProcess,
+          postProcessPreset: preset,
+          outputFormat: format,
+          outputRoot,
+          count,
+          youtubeAccountIds: selectedAccounts.map((account) => account.id),
+        });
+        onJobsCreated(result.songs.map((song) => previewJob({ title: song.title, outputFormat: format, mode: songMode, count }, song.jobId)));
+        const failed = result.skipped.map((item) => `${LANGUAGE_LABELS[item.language]}: ${item.error}`).join(" / ");
+        setMessage(`${result.songs.length}개 언어 곡을 생성 큐에 넣었습니다.${failed ? ` 번역 실패: ${failed}` : ""}`);
+      } catch (cause) {
+        setMessage(cause instanceof Error ? cause.message : "노래를 만들지 못했습니다.");
+      } finally {
+        setWorking(null);
+        setAutoStep("");
+      }
+      return;
+    }
+
+    const payload: GenerationRequest = {
+      title: ttl.trim() || dir.trim().slice(0, 40),
+      direction: dir,
+      mode: songMode,
+      lyrics: lyr,
+      styleCandidates: formStyles,
+      selectedStyleIndex: form.selectedStyleIndex,
+      useLora,
+      loraName,
+      loraStrength,
+      refine,
+      postProcess,
+      postProcessPreset: preset,
+      outputFormat: format,
+      outputRoot,
+      count,
+      youtubeAccountIds: selectedAccounts.map((account) => account.id),
+    };
+    setWorking("submit");
+    setMessage("");
+    setAutoStep("노래를 만드는 중");
+    try {
+      const result = await api.createJobs(payload);
+      onJobsCreated(result.jobs);
+    } catch {
+      onJobsCreated([previewJob(payload)]);
+      setMessage("서버에 연결할 수 없어 작업을 미리보기 큐에 추가했습니다.");
+    } finally {
+      setWorking(null);
+      setAutoStep("");
+    }
+  }
+
+  /** The manual path: generate whatever the form currently holds. */
+  async function submit() {
+    await runSubmit(currentForm());
+  }
+
+  return (
+    <div className="create-layout">
+      <section className="create-main page-scroll">
+        <div className="page-heading create-heading">
+          <span className="eyebrow">CREATE MUSIC</span>
+          <h1>어떤 음악을 만들까요?</h1>
+          <p>
+            아이디어를 입력하면 가사와 스타일을 준비하고, 선택한 설정으로 음악을 자동 생성합니다.<br className="heading-break" />
+            방향을 비워 두면 랜덤 버튼이 주제를 골라 업로드까지 진행합니다.
+          </p>
+        </div>
+
+        <section className="panel direction-panel">
+          <div className="step-title">
+            <span>1</span>
+            <div><h2>노래의 방향</h2><p>장면, 감정, 이야기, 원하는 보컬을 자유롭게 적어 주세요.</p></div>
+            <button
+              className="random-button"
+              onClick={makeRandom}
+              disabled={working !== null}
+              title="방향이 비어 있으면 주제를 고르고, 가사·스타일·번역까지 준비합니다. 노래는 아래에서 만듭니다."
+            >
+              {working === "auto" ? <LoaderCircle className="spin" /> : <Shuffle />} 랜덤하게 만들기
+            </button>
+          </div>
+          <textarea value={direction} onChange={(event) => setDirection(event.target.value)} rows={5} placeholder="예: 늦은 밤 드라이브를 하며 지난 사랑을 떠올리는 몽환적인 노래. 여성 보컬, 서정적이지만 후렴은 힘차게..." />
+          <div className="direction-tools">
+            <div className="segment-control" aria-label="곡 모드">
+              <button className={mode === "melody" ? "active" : ""} onClick={() => setMode("melody")}>보컬 곡</button>
+              <button className={mode === "instrumental" ? "active" : ""} onClick={() => setMode("instrumental")}>연주곡</button>
+            </div>
+            <button className="soft-button" onClick={makeLyrics} disabled={working !== null || !direction.trim()}>
+              {working === "lyrics" ? <LoaderCircle className="spin" /> : <WandSparkles />} {mode === "instrumental" ? "연주곡 구성 준비" : "AI 가사 만들기"}
+            </button>
+          </div>
+          {working === "auto" && <p className="auto-progress"><LoaderCircle className="spin" /> {autoStep}</p>}
+        </section>
+
+        {(lyrics || working === "lyrics") && <section className="panel content-panel">
+          <div className="panel-heading"><div><span className="eyebrow">LYRICS</span><h2>{mode === "instrumental" ? "연주곡 구성" : "AI가 만든 가사"}</h2></div><button className="icon-text-button" onClick={makeLyrics} disabled={working !== null}><RefreshCw /> 다시 만들기</button></div>
+          <textarea className="lyrics-editor" value={lyrics} onChange={(event) => setLyrics(event.target.value)} rows={12} />
+          <div className="panel-footer"><span>내용을 직접 수정할 수 있습니다.</span><button className="primary-button small" onClick={makeStyles} disabled={working !== null || !canMakeStyles}>{working === "styles" ? <LoaderCircle className="spin" /> : <Sparkles />} 스타일 만들기</button></div>
+        </section>}
+
+        {(styles.length > 0 || working === "styles") && <section className="styles-section">
+          <div className="section-heading"><div><span className="eyebrow">STYLE</span><h2>이 노래에 어울리는 스타일</h2></div><span>SongYUE2에 그대로 전달됩니다</span></div>
+          <div className="style-grid">
+            {working === "styles" && styles.length === 0
+              ? <p className="empty-hint">스타일을 만드는 중입니다.</p>
+              : styles.map((style) => <div key={style.id} className="style-card selected">
+                <div className="style-card-top"><span>{style.genre}</span><i><Check /></i></div>
+                <h3>{style.title}</h3><p>{style.description}</p><div className="tags">{style.tags.map((tag) => <em key={tag}>{tag}</em>)}</div>
+                <details className="style-prompt"><summary>원문 스타일 프롬프트</summary><code>{style.prompt}</code></details>
+              </div>)}
+          </div>
+        </section>}
+
+        {translations.length > 0 && <section className="panel content-panel">
+          <div className="panel-heading">
+            <div><span className="eyebrow">TRANSLATION</span><h2>번역 가사</h2></div>
+            <span className="same-style-note">같은 스타일로 각각 곡을 만듭니다</span>
+          </div>
+          {translations.map((entry) => <div key={entry.language} className="translation-block">
+            <h3><b>{LANGUAGE_LABELS[entry.language]}</b><span>{entry.title}</span></h3>
+            <pre className="song-text">{entry.lyrics}</pre>
+          </div>)}
+        </section>}
+      </section>
+
+      <aside className="parameter-rail">
+        <div className="parameter-scroll">
+          <div className="rail-heading"><span className="eyebrow">PARAMETERS</span><h2>생성 설정</h2><p>모든 곡에 공통으로 적용됩니다.</p></div>
+          <div className="setting-block"><label>곡 제목 <em>선택</em></label><input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="비워 두면 방향 요약으로 자동 생성" /></div>
+          <div className="setting-block"><label>생성 모드</label><div className="select-wrap"><select value={mode} onChange={(e) => setMode(e.target.value as SongMode)}><option value="melody">Melody · 보컬 곡</option><option value="instrumental">Instrumental · 연주곡</option></select><ChevronDown /></div></div>
+          <div className="setting-block inline"><div><label>LoRA 적용</label><small>추가 학습 모델을 사용합니다.</small></div><Toggle checked={useLora} onChange={setUseLora} label="LoRA 적용" /></div>
+          {useLora && <div className="nested-settings"><div className="setting-block"><label>LoRA 이름</label><input value={loraName} onChange={(e) => setLoraName(e.target.value)} placeholder="사용할 LoRA 이름" /></div><div className="setting-block"><div className="range-label"><label>강도</label><b>{loraStrength.toFixed(1)}</b></div><input type="range" min="0" max="2" step="0.1" value={loraStrength} onChange={(e) => setLoraStrength(Number(e.target.value))} /><div className="range-scale"><span>0</span><span>2</span></div></div></div>}
+          <div className="setting-block inline"><div><label>AI 곡 다듬기</label><small>생성 결과를 자동으로 보정합니다.</small></div><Toggle checked={refine} onChange={setRefine} label="AI 곡 다듬기" /></div>
+          <div className="setting-block inline"><div><label>후처리</label><small>마스터링 프리셋을 적용합니다.</small></div><Toggle checked={postProcess} onChange={setPostProcess} label="후처리" /></div>
+          {postProcess && <div className="setting-block"><label>후처리 프리셋</label><div className="select-wrap"><select value={preset} onChange={(e) => setPreset(e.target.value)}><option value="mastering-1">mastering-1</option><option value="mastering-2">mastering-2</option><option value="broadcast">broadcast</option></select><ChevronDown /></div></div>}
+          <div className="setting-block"><label>출력 형식</label><div className="format-picker">{(["wav", "mp3", "mp4"] as OutputFormat[]).map((item) => <button key={item} className={format === item ? "active" : ""} onClick={() => setFormat(item)}>{item.toUpperCase()}{item === "mp4" && <small>영상</small>}</button>)}</div></div>
+          <div className="setting-block"><label>저장 폴더</label><div className="path-input"><input value={outputRoot} onChange={(e) => setOutputRoot(e.target.value)} placeholder="기본: 프로젝트의 output 폴더" /><button aria-label="저장 폴더 선택"><FolderOpen /></button></div><small>저장 위치: {`{폴더}\\YYMMDD-일련 번호.${format}`} (가사·스타일 txt 포함)</small></div>
+          <div className="setting-block"><label>만들 곡 수</label><div className="number-stepper"><button onClick={() => setCount(Math.max(1, count - 1))}>−</button><input type="number" min="1" max="100" value={count} onChange={(e) => setCount(Math.min(100, Math.max(1, Number(e.target.value))))} /><button onClick={() => setCount(Math.min(100, count + 1))}>＋</button></div></div>
+          <div className="upload-summary"><div><span>YouTube 자동 업로드</span><b>{selectedAccounts.length ? `${selectedAccounts.length}개 채널` : "사용 안 함"}</b></div><p>{selectedAccounts.length ? selectedAccounts.map((account) => account.channelName).join(" → ") : "설정에서 업로드 계정을 선택해 주세요."}</p><button onClick={onOpenSettings}>계정 설정</button></div>
+          <div className="setting-block">
+            <label>언어 <em>{languages.length}개</em></label>
+            <p className="setting-help">영어·일본어를 추가로 만들어 같은 스타일로 연주합니다.</p>
+            <div className="language-picker">
+              {SONG_LANGUAGES.map((language) => {
+                const locked = language === "ko";
+                const active = languages.includes(language);
+                return <label key={language} className={`language-option${active ? " active" : ""}${locked ? " locked" : ""}`}>
+                  <input
+                    type="checkbox"
+                    checked={active}
+                    disabled={locked}
+                    onChange={() => toggleLanguage(language)}
+                  />
+                  <span>{LANGUAGE_LABELS[language]}</span>
+                  {locked && <em>기본</em>}
+                </label>;
+              })}
+            </div>
+            {extraLanguages.length > 0 && (mode === "instrumental"
+              ? <small>연주곡은 가사가 없어 추가 언어가 적용되지 않습니다.</small>
+              : <small>{extraLanguages.map((item) => LANGUAGE_LABELS[item]).join(" · ")} 버전이 {count}곡씩 추가 생성됩니다.</small>)}
+          </div>
+        </div>
+        <div className="rail-footer">
+          {message && <p className="form-message">{message}</p>}
+          <button className="primary-button generate-button" onClick={submit} disabled={working !== null || !styles.length}>{working === "submit" ? <LoaderCircle className="spin" /> : <FileAudio />} {count}곡 생성 시작</button>
+          <p>선택한 계정이 여러 개면 순서대로 업로드합니다.</p>
+        </div>
+      </aside>
+    </div>
+  );
+}
+
+/** The queue view shows these until the real job list catches up; jobId keeps them linkable. */
+function previewJob(payload: Pick<GenerationRequest, "title" | "outputFormat" | "mode" | "count">, jobId = ""): GenerationJob {
+  return {
+    id: jobId || `preview-${Date.now()}-${payload.title}`,
+    title: payload.title,
+    status: "queued",
+    progress: 0,
+    count: payload.count,
+    completed: 0,
+    format: payload.outputFormat,
+    mode: payload.mode,
+    createdAt: new Date().toISOString(),
+    songs: [],
+    uploads: 0,
+    accountName: "",
+    error: "",
+  };
+}

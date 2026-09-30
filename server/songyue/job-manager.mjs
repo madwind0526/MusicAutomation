@@ -1,0 +1,258 @@
+import { randomUUID } from "node:crypto";
+import { allocateOutputPath } from "./output-path.mjs";
+import { buildSongYuePayload, normalizeGenerationRequest } from "./request.mjs";
+import { SongYueError, toPublicError } from "./errors.mjs";
+
+const wait = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
+
+function cloneSong(song) {
+  return song ? { ...song } : null;
+}
+
+function cloneJob(job) {
+  return {
+    id: job.id,
+    status: job.status,
+    title: job.request.title ?? null,
+    createdAt: job.createdAt,
+    startedAt: job.startedAt,
+    completedAt: job.completedAt,
+    progress: { ...job.progress },
+    selectedStyle: {
+      value: job.request.style,
+      index: job.request.styleIndex,
+      candidates: [...job.request.styleCandidates],
+    },
+    mode: job.request.mode,
+    outputFormat: job.request.outputFormat,
+    results: job.results.map((result) => ({ ...result, upload: cloneSong(result.upload) })),
+    error: job.error ? { ...job.error } : null,
+  };
+}
+
+export class SongYueJobManager {
+  constructor({
+    client,
+    allocateOutput = allocateOutputPath,
+    now = () => new Date(),
+    createId = randomUUID,
+    sleep = wait,
+    busyRetryDelayMs = 15_000,
+    maxBusyRetries = 20,
+    maxHistory = 100,
+    uploadSong = null,
+    writeSidecars = null,
+    onUpdate,
+  } = {}) {
+    if (!client || typeof client.generate !== "function") {
+      throw new TypeError("SongYueJobManager requires a SongYue client");
+    }
+    if (uploadSong !== null && typeof uploadSong !== "function") {
+      throw new TypeError("uploadSong must be a function");
+    }
+    if (writeSidecars !== null && typeof writeSidecars !== "function") {
+      throw new TypeError("writeSidecars must be a function");
+    }
+    this.client = client;
+    this.allocateOutput = allocateOutput;
+    this.now = now;
+    this.createId = createId;
+    this.sleep = sleep;
+    this.busyRetryDelayMs = busyRetryDelayMs;
+    this.maxBusyRetries = maxBusyRetries;
+    this.maxHistory = maxHistory;
+    this.uploadSong = uploadSong;
+    this.writeSidecars = writeSidecars;
+    this.onUpdate = onUpdate;
+    this.jobs = new Map();
+    this.queue = [];
+    this.activeJobId = null;
+    this.drainPromise = null;
+  }
+
+  enqueue(input) {
+    const request = normalizeGenerationRequest(input);
+    const id = this.createId();
+    const job = {
+      id,
+      request,
+      meta: input && typeof input.meta === "object" && input.meta !== null ? input.meta : {},
+      status: "queued",
+      createdAt: this.now().toISOString(),
+      startedAt: null,
+      completedAt: null,
+      progress: { completed: 0, total: request.count, current: 0 },
+      results: [],
+      error: null,
+      abortController: null,
+      cancelRequested: false,
+    };
+    this.jobs.set(id, job);
+    this.queue.push(id);
+    this.#emit(job);
+    queueMicrotask(() => this.#drain());
+    return cloneJob(job);
+  }
+
+  get(id) {
+    const job = this.jobs.get(id);
+    return job ? cloneJob(job) : null;
+  }
+
+  list() {
+    return [...this.jobs.values()]
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      .map(cloneJob);
+  }
+
+  cancel(id) {
+    const job = this.jobs.get(id);
+    if (!job) return null;
+    if (["completed", "failed", "cancelled"].includes(job.status)) return cloneJob(job);
+    job.cancelRequested = true;
+    job.abortController?.abort();
+    if (job.status === "queued") {
+      job.status = "cancelled";
+      job.completedAt = this.now().toISOString();
+      this.queue = this.queue.filter((queuedId) => queuedId !== id);
+      this.#emit(job);
+    }
+    return cloneJob(job);
+  }
+
+  async waitForIdle() {
+    while (this.drainPromise || this.queue.length > 0) {
+      if (this.drainPromise) await this.drainPromise;
+      else await Promise.resolve();
+    }
+  }
+
+  #drain() {
+    if (this.drainPromise) return this.drainPromise;
+    this.drainPromise = (async () => {
+      while (this.queue.length > 0) {
+        const id = this.queue.shift();
+        const job = this.jobs.get(id);
+        if (!job || job.status !== "queued") continue;
+        this.activeJobId = id;
+        await this.#run(job);
+        this.activeJobId = null;
+      }
+    })().finally(() => {
+      this.drainPromise = null;
+      this.#pruneHistory();
+      if (this.queue.length > 0) queueMicrotask(() => this.#drain());
+    });
+    return this.drainPromise;
+  }
+
+  async #run(job) {
+    job.status = "running";
+    job.startedAt = this.now().toISOString();
+    this.#emit(job);
+
+    try {
+      for (let index = 0; index < job.request.count; index += 1) {
+        if (job.cancelRequested) throw this.#cancelledError();
+        job.progress.current = index + 1;
+        this.#emit(job);
+        const output = await this.allocateOutput({
+          outputRoot: job.request.outputRoot,
+          outputFormat: job.request.outputFormat,
+          date: this.now(),
+        });
+        const payload = buildSongYuePayload(job.request, output);
+        job.abortController = new AbortController();
+        const response = await this.#generateWithBusyRetry(payload, job);
+        job.abortController = null;
+        const result = {
+          sequence: index + 1,
+          requestedPath: output.path,
+          path: response.output.path,
+          fileName: response.output.fileName,
+          format: response.output.format,
+          stem: output.stem,
+          folder: output.folder,
+          warnings: Array.isArray(response.warnings) ? response.warnings : [],
+          applied: response.applied ?? {},
+          upload: null,
+        };
+        job.results.push(result);
+        job.progress.completed = index + 1;
+        this.#emit(job);
+
+        // The lyric and style are written next to the song as plain text so the library can show
+        // them and they survive a restart - a sidecar failure is a warning, not a failed render.
+        if (this.writeSidecars) {
+          try {
+            result.sidecars = await this.writeSidecars({
+              folder: output.folder,
+              stem: output.stem,
+              lyric: job.request.lyric,
+              style: job.request.style,
+              title: job.request.title,
+            });
+          } catch (error) {
+            result.sidecarError = toPublicError(error).error;
+          }
+        }
+
+        // A failed upload must never discard an already generated file, so it is recorded on the
+        // song instead of aborting the batch - the user can retry it from the library later.
+        if (this.uploadSong) {
+          job.status = "uploading";
+          this.#emit(job);
+          try {
+            result.upload = (await this.uploadSong(result, job, index)) ?? null;
+          } catch (error) {
+            result.upload = { accountId: null, accountLabel: null, videoId: null, url: null, error: toPublicError(error).error };
+          }
+          job.status = "running";
+          this.#emit(job);
+        }
+      }
+      job.status = "completed";
+    } catch (error) {
+      if (job.cancelRequested || error?.code === "GENERATION_CANCELLED") {
+        job.status = "cancelled";
+      } else {
+        job.status = "failed";
+        job.error = toPublicError(error);
+      }
+    } finally {
+      job.abortController = null;
+      job.completedAt = this.now().toISOString();
+      this.#emit(job);
+    }
+  }
+
+  async #generateWithBusyRetry(payload, job) {
+    for (let attempt = 0; ; attempt += 1) {
+      if (job.cancelRequested) throw this.#cancelledError();
+      try {
+        return await this.client.generate(payload, { signal: job.abortController.signal });
+      } catch (error) {
+        if (error?.code !== "SONGYUE_BUSY" || attempt >= this.maxBusyRetries) throw error;
+        await this.sleep(this.busyRetryDelayMs);
+      }
+    }
+  }
+
+  #cancelledError() {
+    return new SongYueError("음악 생성이 취소되었습니다.", {
+      code: "GENERATION_CANCELLED",
+      status: 409,
+    });
+  }
+
+  #emit(job) {
+    this.onUpdate?.(cloneJob(job));
+  }
+
+  #pruneHistory() {
+    const completed = [...this.jobs.values()]
+      .filter((job) => ["completed", "failed", "cancelled"].includes(job.status))
+      .sort((a, b) => b.completedAt.localeCompare(a.completedAt));
+    for (const job of completed.slice(this.maxHistory)) this.jobs.delete(job.id);
+  }
+}

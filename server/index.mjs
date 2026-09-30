@@ -1,0 +1,519 @@
+﻿import { createServer } from "node:http";
+import { randomUUID } from "node:crypto";
+import { createReadStream } from "node:fs";
+import { readFile, stat } from "node:fs/promises";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { SongYueClient } from "./songyue/client.mjs";
+import { SongYueError, toPublicError } from "./songyue/errors.mjs";
+import { envValue, loadEnvFile } from "./env.mjs";
+import { SongYueJobManager } from "./songyue/job-manager.mjs";
+import { defaultOutputRoot } from "./songyue/output-path.mjs";
+import { writeSongSidecars } from "./songyue/sidecar.mjs";
+import { createFallbackLlmClient, generateLyricsAndStyles, generateStylesForLyrics } from "./services/llm.mjs";
+import { prepareSong, queueSong } from "./services/auto-song.mjs";
+import { CLI_PROVIDERS, isCommandInstalled } from "./services/llm-cli.mjs";
+import { SettingsService, selectedYouTubeAccounts } from "./services/settings.mjs";
+import { readLibrary, deleteLibrarySong } from "./services/library.mjs";
+import { YouTubeUploader } from "./services/youtube.mjs";
+import { createAuthorizationUrl, linkYoutubeChannel } from "./services/youtube-oauth.mjs";
+import {
+  fromClientSettings,
+  toClientJob,
+  toClientSettings,
+  toClientStyle,
+  toGenerationRequest,
+} from "./services/client-view.mjs";
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const env = loadEnvFile(ROOT);
+const PORT = Number(process.env.PORT ?? 4312);
+const WEB_DIST = path.join(ROOT, "dist");
+const MAX_BODY_BYTES = 1024 * 1024;
+
+const MIME_TYPES = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".woff2": "font/woff2",
+  ".ico": "image/x-icon",
+  // Songs served to the library player. Without a real type the <audio> element refuses to play.
+  ".mp3": "audio/mpeg",
+  ".wav": "audio/wav",
+  ".m4a": "audio/mp4",
+  ".aac": "audio/aac",
+  ".flac": "audio/flac",
+  ".ogg": "audio/ogg",
+  ".mp4": "video/mp4",
+};
+
+const settingsService = new SettingsService();
+const songYueClient = new SongYueClient({
+  // Both spellings are accepted; SONGYUE2_API_URL is what .env.example documents.
+  baseUrl: envValue(process.env, "SONGYUE2_API_URL", "SONGYUE_API_URL") || undefined,
+});
+const youTubeUploader = new YouTubeUploader();
+const pendingAuthorizations = new Map();
+
+function sendJson(response, status, body) {
+  const json = JSON.stringify(body);
+  response.writeHead(status, {
+    "content-type": "application/json; charset=utf-8",
+    "content-length": Buffer.byteLength(json),
+    "cache-control": "no-store",
+  });
+  response.end(json);
+}
+
+function sendText(response, status, body, type = "text/plain; charset=utf-8") {
+  response.writeHead(status, { "content-type": type });
+  response.end(body);
+}
+
+async function readJsonBody(request) {
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of request) {
+    size += chunk.length;
+    if (size > MAX_BODY_BYTES) {
+      throw new SongYueError("요청 데이터가 너무 큽니다.", { code: "REQUEST_TOO_LARGE", status: 413 });
+    }
+    chunks.push(chunk);
+  }
+  try {
+    return JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}");
+  } catch {
+    throw new SongYueError("JSON 요청 형식이 올바르지 않습니다.", { code: "INVALID_JSON", status: 400 });
+  }
+}
+
+// A whole lyric + style generation is one unit, so the fallback client owns the whole unit: if
+// Claude CLI fails mid-run the next provider restarts from the top, which is simpler and more
+// predictable than trying to resume a half-written song.
+function llmClientFor(settings) {
+  return createFallbackLlmClient({
+    provider: settings.llm.provider,
+    endpoint: settings.llm.endpoint,
+    model: settings.llm.model,
+    apiKey: settings.llm.apiKey,
+  }, {
+    onFallback: ({ from, to }) => console.warn(`[llm] ${from} 실패, ${to} 로 전환합니다.`),
+  });
+}
+
+async function resolveUploadAccount(job, sequence) {
+  const settings = await settingsService.load();
+  const requested = job.meta?.youtubeAccountIds ?? [];
+  const available = selectedYouTubeAccounts(settings).filter((account) =>
+    requested.length ? requested.includes(account.id) : true,
+  );
+  if (!available.length) return null;
+  // Round-robin over the account order the user arranged in Settings, so a batch of songs is
+  // split across channels in the sequence they were listed.
+  return available[(sequence - 1) % available.length];
+}
+
+async function uploadSong(result, job) {
+  const account = await resolveUploadAccount(job, result.sequence);
+  if (!account) return null;
+
+  // The internal job only carries request fields - selectedStyle is a client-view projection, so
+  // reading it here would throw and silently fail every upload.
+  const style = job.request.style;
+  // An instrumental job's lyric is just the "[Instrumental]" marker SongYUE2 needs, which would
+  // be the entire video description if it were pasted in.
+  const description =
+    job.request.mode === "instrumental"
+      ? `${job.request.title || "Music Automation"}\n\nMusic Automation 연주곡`
+      : [job.request.title || "Music Automation", "", job.request.lyric].filter(Boolean).join("\n");
+  const video = await youTubeUploader.uploadFile({
+    account,
+    filePath: result.path,
+    title: job.request.title || result.fileName,
+    description,
+    tags: [style, job.request.mode].filter(Boolean),
+    privacyStatus: (await settingsService.load()).youtube.privacyStatus,
+  });
+  return {
+    accountId: account.id,
+    accountLabel: account.label,
+    videoId: video.id ?? null,
+    url: video.id ? `https://www.youtube.com/watch?v=${video.id}` : null,
+  };
+}
+
+const jobManager = new SongYueJobManager({
+  client: songYueClient,
+  uploadSong,
+  // The job manager passes the lyric, style and the chosen candidate index for the current job.
+  writeSidecars: ({ folder, stem, lyric, style, title }) => writeSongSidecars({ folder, stem, lyric, style, title }),
+});
+
+async function syncSongYueUrl(settings) {
+  if (settings.songYueApiUrl && settings.songYueApiUrl !== songYueClient.baseUrl) {
+    songYueClient.setBaseUrl(settings.songYueApiUrl);
+  }
+}
+
+/** The folder songs are read from and written to, honouring the saved default. */
+async function outputRootFor(settings) {
+  return settings.outputRoot || process.env.MUSIC_OUTPUT_ROOT || defaultOutputRoot();
+}
+
+async function handleLlmStatus(response) {
+  const settings = await settingsService.load();
+  const clis = {};
+  // Cheap PATH scan only - no subprocess, so this is safe to poll from the settings screen.
+  for (const [id, entry] of Object.entries(CLI_PROVIDERS)) {
+    clis[id] = { command: entry.command, available: isCommandInstalled(entry.command), version: null };
+  }
+  sendJson(response, 200, { provider: settings.llm.provider, clis });
+}
+
+async function handleLibrary(response) {
+  const settings = await settingsService.load();
+  const outputRoot = await outputRootFor(settings);
+  const { songs } = await readLibrary({ outputRoot });
+  // The audio src is a same-origin API route so the popup player does not need file:// access.
+  sendJson(response, 200, {
+    outputRoot,
+    songs: songs.map((song) => ({ ...song, audioUrl: `/api/library/audio/${encodeURIComponent(song.id)}` })),
+  });
+}
+
+/**
+ * Streams one song by its YYMMDD-serial id. The id is resolved through the stem pattern rather
+ * than joined onto the folder, so a crafted id cannot escape the output directory.
+ */
+async function handleLibraryAudio(id, response) {
+  const settings = await settingsService.load();
+  const outputRoot = await outputRootFor(settings);
+  const { songs } = await readLibrary({ outputRoot });
+  const song = songs.find((item) => item.id === id);
+  if (!song) {
+    sendJson(response, 404, { error: "해당 음악을 찾을 수 없습니다.", code: "SONG_NOT_FOUND" });
+    return;
+  }
+  const info = await stat(song.path).catch(() => null);
+  if (!info) {
+    sendJson(response, 404, { error: "음악 파일이 없습니다.", code: "SONG_FILE_MISSING" });
+    return;
+  }
+  // The player seeks with Range requests, so a single 200 for the whole file would make the audio
+  // element treat the response as unseekable.
+  const range = /^bytes=(\d*)-(\d*)$/.exec(String(response.req.headers.range ?? ""));
+  if (range) {
+    const start = range[1] ? Number(range[1]) : Math.max(0, info.size - Number(range[2] || 0));
+    const end = range[1] && range[2] ? Math.min(Number(range[2]), info.size - 1) : info.size - 1;
+    if (!Number.isFinite(start) || !Number.isFinite(end) || start > end || start >= info.size) {
+      response.writeHead(416, { "content-range": `bytes */${info.size}` });
+      response.end();
+      return;
+    }
+    response.writeHead(206, {
+      "content-type": MIME_TYPES[path.extname(song.path).toLowerCase()] ?? "application/octet-stream",
+      "content-length": end - start + 1,
+      "content-range": `bytes ${start}-${end}/${info.size}`,
+      "accept-ranges": "bytes",
+      "cache-control": "no-store",
+    });
+    createReadStream(song.path, { start, end }).pipe(response);
+    return;
+  }
+  response.writeHead(200, {
+    "content-type": MIME_TYPES[path.extname(song.path).toLowerCase()] ?? "application/octet-stream",
+    "content-length": info.size,
+    "accept-ranges": "bytes",
+    "cache-control": "no-store",
+  });
+  createReadStream(song.path).pipe(response);
+}
+
+/** Deletes a song together with its lyric and style sidecars. */
+async function handleLibraryDelete(id, response) {
+  const settings = await settingsService.load();
+  const outputRoot = await outputRootFor(settings);
+  const result = await deleteLibrarySong({ id, outputRoot });
+  if (!result) {
+    sendJson(response, 404, { error: "해당 음악을 찾을 수 없습니다.", code: "SONG_NOT_FOUND" });
+    return;
+  }
+  sendJson(response, 200, { ...result, outputRoot });
+}
+
+async function handleHealth(response) {
+  const settings = await settingsService.load();
+  await syncSongYueUrl(settings);
+  let songyue = false;
+  try {
+    await songYueClient.health({ signal: AbortSignal.timeout(4000) });
+    songyue = true;
+  } catch {
+    songyue = false;
+  }
+  let llm = false;
+  try {
+    llm = Boolean(llmClientFor(settings).providers.length);
+  } catch {
+    llm = false;
+  }
+  sendJson(response, 200, { songyue, llm });
+}
+
+async function handleLyrics(request, response) {
+  const body = await readJsonBody(request);
+  const settings = await settingsService.load();
+  const result = await generateLyricsAndStyles({ direction: body.direction, mode: body.mode }, llmClientFor(settings));
+  sendJson(response, 200, {
+    title: result.title,
+    lyrics: result.lyrics,
+    styles: result.styles.map(toClientStyle),
+  });
+}
+
+async function handleStyles(request, response) {
+  const body = await readJsonBody(request);
+  const settings = await settingsService.load();
+  const mode = body.mode ?? "melody";
+  // When the user already has lyrics, only the style options are regenerated - the lyrics must not
+  // be replaced, otherwise pressing the style button would silently discard their text.
+  const result = body.lyrics
+    ? await generateStylesForLyrics(
+        { direction: body.direction, title: body.title, lyrics: body.lyrics, mode },
+        llmClientFor(settings),
+      )
+    : await generateLyricsAndStyles(
+        { direction: body.direction, mode },
+        llmClientFor(settings),
+      );
+  sendJson(response, 200, { title: result.title, styles: result.styles.map(toClientStyle) });
+}
+
+async function handleCreateJob(request, response) {
+  const body = await readJsonBody(request);
+  const settings = await settingsService.load();
+  await syncSongYueUrl(settings);
+  // A blank folder on the create form means "use the folder chosen in settings", so the saved
+  // preference is applied here instead of silently reverting to the platform default.
+  const generationRequest = toGenerationRequest({
+    ...body,
+    outputRoot: body.outputRoot || settings.outputRoot || process.env.MUSIC_OUTPUT_ROOT || undefined,
+  });
+  const job = jobManager.enqueue(generationRequest);
+  sendJson(response, 202, { jobs: [toClientJob(job)] });
+}
+
+/** Step 1: topic, lyrics and styles. Nothing is rendered, so the page can show the result first. */
+async function handlePrepareSong(request, response) {
+  const body = await readJsonBody(request);
+  const settings = await settingsService.load();
+  const result = await prepareSong(body, {
+    client: llmClientFor(settings),
+    onStep: (step) => console.log(`[song] ${step.step}: ${step.detail}`),
+  });
+  sendJson(response, 200, {
+    direction: result.direction,
+    directionPicked: result.directionPicked,
+    title: result.title,
+    lyrics: result.lyrics,
+    mode: result.mode,
+    styles: result.styles.map(toClientStyle),
+    baseStyle: result.baseStyle,
+    languages: result.languages,
+    translations: result.translations,
+    skipped: result.skipped,
+  });
+}
+
+/** Step 2: render the Korean song and every checked language, then upload each one. */
+async function handleQueueSong(request, response) {
+  const body = await readJsonBody(request);
+  const settings = await settingsService.load();
+  await syncSongYueUrl(settings);
+  const result = await queueSong(
+    { ...body, outputRoot: body.outputRoot || settings.outputRoot || process.env.MUSIC_OUTPUT_ROOT || undefined },
+    {
+      client: llmClientFor(settings),
+      jobManager,
+      onStep: (step) => console.log(`[song] ${step.step}: ${step.detail}`),
+    }
+  );
+  sendJson(response, 202, { songs: result.songs, skipped: result.skipped });
+}
+
+async function handleGetSettings(response) {
+  sendJson(response, 200, toClientSettings(await settingsService.load()));
+}
+
+async function handleSaveSettings(request, response) {
+  const body = await readJsonBody(request);
+  const saved = await settingsService.save(fromClientSettings(body));
+  sendJson(response, 200, toClientSettings(saved));
+}
+
+function oauthClient() {
+  const clientId = process.env.YOUTUBE_CLIENT_ID;
+  const clientSecret = process.env.YOUTUBE_CLIENT_SECRET;
+  if (!clientId) {
+    throw new SongYueError("YouTube OAuth 클라이언트 ID가 설정되지 않았습니다. .env 의 YOUTUBE_CLIENT_ID 를 확인해 주세요.", {
+      code: "YOUTUBE_OAUTH_NOT_CONFIGURED",
+      status: 400,
+    });
+  }
+  return { clientId, clientSecret };
+}
+
+function publicOrigin(request) {
+  return process.env.PUBLIC_ORIGIN || `http://${request.headers.host || `127.0.0.1:${PORT}`}`;
+}
+
+// Account ids must never collide: deriving them from the account count would reuse an id after a
+// deletion and silently overwrite the wrong channel's stored OAuth credentials.
+function nextYoutubeAccountId(settings) {
+  const taken = new Set(settings.youtube.accounts.map((account) => account.id));
+  let index = taken.size + 1;
+  while (taken.has(`youtube-${index}`)) index += 1;
+  return `youtube-${index}`;
+}
+
+async function handleAuthorize(request, response) {
+  const { clientId } = oauthClient();
+  const origin = publicOrigin(request);
+  const state = randomUUID();
+  const redirectUri = `${origin}/api/youtube/oauth/callback`;
+  // The exact redirect_uri handed to Google is remembered per authorization. Google rejects the
+  // token exchange if the callback re-derives a different origin than the one it was given.
+  pendingAuthorizations.set(state, { createdAt: Date.now(), redirectUri });
+  sendJson(response, 200, {
+    authorizationUrl: createAuthorizationUrl({ clientId, redirectUri, state }),
+  });
+}
+
+async function handleOauthCallback(url, response) {
+  if (url.searchParams.get("error")) {
+    sendText(response, 400, "YouTube 계정 연결이 취소되었습니다. 창을 닫고 다시 시도해 주세요.");
+    return;
+  }
+  const code = url.searchParams.get("code");
+  const state = url.searchParams.get("state");
+  const pending = state ? pendingAuthorizations.get(state) : undefined;
+  if (!code || !pending) {
+    sendText(response, 400, "YouTube 인가 요청이 만료되었습니다. 설정 화면에서 다시 시도해 주세요.");
+    return;
+  }
+  pendingAuthorizations.delete(state);
+  const { redirectUri } = pending;
+
+  try {
+    const { clientId, clientSecret } = oauthClient();
+    const settings = await settingsService.load();
+    const id = nextYoutubeAccountId(settings);
+    const linked = await linkYoutubeChannel({
+      code,
+      clientId,
+      clientSecret,
+      redirectUri,
+      existingRefreshToken: null,
+    });
+    await settingsService.upsertYoutubeAccount(
+      { id, label: linked.title, channelId: linked.channelId, selected: true },
+      { clientId, clientSecret, refreshToken: linked.refreshToken },
+    );
+    sendText(response, 200, `YouTube 채널 "${linked.title}" 연결이 완료되었습니다. 이 창을 닫고 설정 화면을 새로고침해 주세요.`);
+  } catch (error) {
+    sendText(response, 500, `YouTube 계정 연결에 실패했습니다: ${toPublicError(error).error}`);
+  }
+}
+
+async function handleDeleteAccount(url, response) {
+  const id = decodeURIComponent(url.pathname.split("/").pop());
+  const settings = await settingsService.load();
+  const next = {
+    ...settings,
+    youtube: {
+      ...settings.youtube,
+      accounts: settings.youtube.accounts.filter((account) => account.id !== id),
+    },
+  };
+  if (next.youtube.accounts.length !== settings.youtube.accounts.length) {
+    await settingsService.save(next);
+  }
+  sendJson(response, 200, toClientSettings(await settingsService.load()));
+}
+
+async function serveStatic(url, response) {
+  const relative = url.pathname === "/" ? "index.html" : url.pathname.replace(/^\/+/, "");
+  const candidate = path.join(WEB_DIST, relative);
+  if (!candidate.startsWith(WEB_DIST)) return sendText(response, 403, "접근이 거부되었습니다.");
+
+  const target = (await stat(candidate).then((s) => (s.isFile() ? candidate : null)).catch(() => null)) ?? path.join(WEB_DIST, "index.html");
+  try {
+    const body = await readFile(target);
+    response.writeHead(200, { "content-type": MIME_TYPES[path.extname(target)] ?? "application/octet-stream" });
+    response.end(body);
+  } catch {
+    sendText(response, 404, "빌드된 화면을 찾을 수 없습니다. 먼저 npm run build 를 실행해 주세요.");
+  }
+}
+
+// toPublicError deliberately keeps the HTTP status out of the JSON body, so the status has to be
+// read off the thrown error itself - anything that is not a SongYueError is a genuine bug and
+// stays a 500.
+function statusFor(error) {
+  return error?.status ?? 500;
+}
+
+const server = createServer(async (request, response) => {
+  const url = new URL(request.url, "http://127.0.0.1");
+  const { pathname } = url;
+  const method = request.method ?? "GET";
+
+  try {
+    if (pathname === "/api/health") return await handleHealth(response);
+    if (pathname === "/api/library" && method === "GET") return await handleLibrary(response);
+    const libraryAudio = /^\/api\/library\/audio\/(.+)$/.exec(pathname);
+    if (libraryAudio && method === "GET") return await handleLibraryAudio(decodeURIComponent(libraryAudio[1]), response);
+    const librarySong = /^\/api\/library\/([^/]+)$/.exec(pathname);
+    if (librarySong && method === "DELETE") return await handleLibraryDelete(decodeURIComponent(librarySong[1]), response);
+    if (pathname === "/api/llm/status" && method === "GET") return await handleLlmStatus(response);
+    if (pathname === "/api/lyrics/generate" && method === "POST") return await handleLyrics(request, response);
+    if (pathname === "/api/styles/generate" && method === "POST") return await handleStyles(request, response);
+    if (pathname === "/api/jobs" && method === "GET") {
+      return sendJson(response, 200, { jobs: jobManager.list().map(toClientJob) });
+    }
+    if (pathname === "/api/jobs" && method === "POST") return await handleCreateJob(request, response);
+    if (pathname === "/api/songs/prepare" && method === "POST") return await handlePrepareSong(request, response);
+    if (pathname === "/api/songs/queue" && method === "POST") return await handleQueueSong(request, response);
+    if (pathname === "/api/settings" && method === "GET") return await handleGetSettings(response);
+    if (pathname === "/api/settings" && method === "PUT") return await handleSaveSettings(request, response);
+    if (pathname === "/api/youtube/authorize" && method === "POST") return await handleAuthorize(request, response);
+    if (pathname === "/api/youtube/oauth/callback") return await handleOauthCallback(url, response);
+    if (/^\/api\/youtube\/accounts\/[^/]+$/.test(pathname) && method === "DELETE") {
+      return await handleDeleteAccount(url, response);
+    }
+    if (pathname.startsWith("/api/")) {
+      return sendJson(response, 404, { error: "API 경로를 찾을 수 없습니다.", code: "ROUTE_NOT_FOUND" });
+    }
+    if (method === "GET" || method === "HEAD") return await serveStatic(url, response);
+    return sendText(response, 405, "지원하지 않는 요청입니다.");
+  } catch (error) {
+    if (error?.code === "YOUTUBE_REFRESH_TOKEN_MISSING") console.warn(error.message);
+    sendJson(response, statusFor(error), toPublicError(error));
+  }
+});
+
+server.listen(PORT, "127.0.0.1", () => {
+  console.log(`[music-automation] API server on http://127.0.0.1:${PORT}`);
+  console.log(`[music-automation] .env: ${env.loaded ? env.file : "not found (using settings and environment)"}`);
+  console.log(`[music-automation] output root: ${process.env.MUSIC_OUTPUT_ROOT || defaultOutputRoot()}`);
+});
+
+for (const signal of ["SIGINT", "SIGTERM"]) {
+  process.on(signal, () => {
+    server.close(() => process.exit(0));
+  });
+}

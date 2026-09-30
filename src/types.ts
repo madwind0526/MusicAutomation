@@ -1,0 +1,187 @@
+export type PageId = "create" | "queue" | "library" | "settings";
+export type SongMode = "melody" | "instrumental";
+export type OutputFormat = "wav" | "mp3" | "mp4";
+export type JobStatus = "queued" | "writing" | "generating" | "processing" | "uploading" | "done" | "failed";
+
+export interface StyleOption {
+  id: string;
+  genre: string;
+  title: string;
+  description: string;
+  tags: string[];
+  prompt: string;
+}
+
+export type SongLanguage = "ko" | "en" | "ja";
+
+export const SONG_LANGUAGES: readonly SongLanguage[] = ["ko", "en", "ja"];
+
+export const LANGUAGE_LABELS: Record<SongLanguage, string> = {
+  ko: "한국어",
+  en: "영어",
+  ja: "일본어",
+};
+
+export interface SongTranslation {
+  language: SongLanguage;
+  title: string;
+  lyrics: string;
+  style: string;
+}
+
+/** Step 1 result: everything the form shows before anything is rendered. */
+export interface PreparedSong {
+  direction: string;
+  directionPicked: boolean;
+  title: string;
+  lyrics: string;
+  mode: SongMode;
+  styles: StyleOption[];
+  baseStyle: string;
+  languages: SongLanguage[];
+  translations: SongTranslation[];
+  skipped: { language: SongLanguage; error: string }[];
+}
+
+export interface PrepareSongRequest {
+  direction: string;
+  mode: SongMode;
+  languages: SongLanguage[];
+}
+
+export interface QueueSongRequest {
+  title: string;
+  lyrics: string;
+  baseStyle: string;
+  mode: SongMode;
+  languages: SongLanguage[];
+  translations: SongTranslation[];
+  useLora: boolean;
+  loraName: string;
+  loraStrength: number;
+  refine: boolean;
+  postProcess: boolean;
+  postProcessPreset: string;
+  outputFormat: OutputFormat;
+  outputRoot: string;
+  count: number;
+  youtubeAccountIds: string[];
+}
+
+export interface QueuedSong {
+  language: SongLanguage;
+  label: string;
+  title: string;
+  jobId: string;
+}
+
+export interface GenerationRequest {
+  title: string;
+  direction: string;
+  mode: SongMode;
+  lyrics: string;
+  styleCandidates: StyleOption[];
+  selectedStyleIndex: number;
+  useLora: boolean;
+  loraName: string;
+  loraStrength: number;
+  refine: boolean;
+  postProcess: boolean;
+  postProcessPreset: string;
+  outputFormat: OutputFormat;
+  outputRoot: string;
+  count: number;
+  youtubeAccountIds: string[];
+}
+
+export interface JobSong {
+  sequence: number;
+  path: string;
+  fileName: string;
+  format: OutputFormat;
+  warnings: string[];
+  accountId: string;
+  accountName: string;
+  videoId: string;
+  url: string;
+  uploadError: string;
+}
+
+export interface GenerationJob {
+  id: string;
+  title: string;
+  status: JobStatus;
+  progress: number;
+  count: number;
+  completed: number;
+  format: OutputFormat;
+  mode: SongMode;
+  createdAt: string;
+  songs: JobSong[];
+  uploads: number;
+  accountName: string;
+  error: string;
+}
+
+export interface YoutubeAccount {
+  id: string;
+  name: string;
+  channelName: string;
+  channelId: string;
+  selected: boolean;
+  connected: boolean;
+}
+
+export interface AppSettings {
+  songyueApiUrl: string;
+  llmProvider: LlmProviderId;
+  llmModel: string;
+  llmApiKey: string;
+  llmApiKeyStored: boolean;
+  llmBaseUrl: string;
+  youtubeAccounts: YoutubeAccount[];
+  youtubePrivacyStatus: "private" | "unlisted" | "public";
+  outputRoot: string;
+}
+
+export type LlmProviderId =
+  | "none"
+  | "ollama"
+  | "claude-cli"
+  | "opencode-cli"
+  | "openai"
+  | "anthropic"
+  | "google"
+  | "openai-compatible";
+
+export interface CliStatus {
+  command: string;
+  available: boolean;
+  version: string;
+}
+
+export interface LlmStatus {
+  provider: string;
+  clis: Partial<Record<"claude-cli" | "opencode-cli", CliStatus>>;
+}
+
+export interface LibrarySong {
+  id: string;
+  stem: string;
+  fileName: string;
+  path: string;
+  format: string;
+  title: string;
+  lyrics: string;
+  style: string;
+  dateStamp: string;
+  serial: number;
+  modifiedAt: string | null;
+  size: number | null;
+  audioUrl: string;
+}
+
+export interface Library {
+  outputRoot: string;
+  songs: LibrarySong[];
+}

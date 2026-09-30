@@ -1,0 +1,68 @@
+import type {
+  AppSettings,
+  GenerationJob,
+  GenerationRequest,
+  Library,
+  LlmStatus,
+  PreparedSong,
+  PrepareSongRequest,
+  QueuedSong,
+  QueueSongRequest,
+  SongLanguage,
+  StyleOption,
+} from "./types";
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(`/api${path}`, {
+    headers: { "Content-Type": "application/json", ...init?.headers },
+    ...init,
+  });
+  if (!response.ok) {
+    // The API always answers with {"error": "..."}; surfacing that Korean message beats a bare
+    // status code, so parse it when possible and fall back to the raw body.
+    const body = await response.text();
+    let message = body;
+    try {
+      message = (JSON.parse(body) as { error?: string }).error ?? body;
+    } catch {
+      // Not JSON - show the raw text.
+    }
+    throw new Error(message || `요청에 실패했습니다. (${response.status})`);
+  }
+  return response.json() as Promise<T>;
+}
+
+export const api = {
+  health: () => request<{ songyue: boolean; llm: boolean }>("/health"),
+  generateLyrics: (direction: string, mode: string) =>
+    request<{ lyrics: string; title: string; styles: StyleOption[] }>("/lyrics/generate", {
+      method: "POST",
+      body: JSON.stringify({ direction, mode }),
+    }),
+  generateStyles: (direction: string, lyrics: string, mode: string, title = "") =>
+    request<{ title: string; styles: StyleOption[] }>("/styles/generate", {
+      method: "POST",
+      body: JSON.stringify({ direction, lyrics, mode, title }),
+    }),
+  llmStatus: () => request<LlmStatus>("/llm/status"),
+  getLibrary: () => request<Library>("/library"),
+  deleteSong: (id: string) =>
+    request<{ id: string; removed: string[]; outputRoot: string }>(`/library/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    }),
+  createJobs: (payload: GenerationRequest) =>
+    request<{ jobs: GenerationJob[] }>("/jobs", { method: "POST", body: JSON.stringify(payload) }),
+  prepareSong: (payload: PrepareSongRequest) =>
+    request<PreparedSong>("/songs/prepare", { method: "POST", body: JSON.stringify(payload) }),
+  queueSong: (payload: QueueSongRequest) =>
+    request<{ songs: QueuedSong[]; skipped: { language: SongLanguage; error: string }[] }>("/songs/queue", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  getJobs: () => request<{ jobs: GenerationJob[] }>("/jobs"),
+  getSettings: () => request<AppSettings>("/settings"),
+  saveSettings: (settings: AppSettings) =>
+    request<AppSettings>("/settings", { method: "PUT", body: JSON.stringify(settings) }),
+  connectYoutube: () => request<{ authorizationUrl: string }>("/youtube/authorize", { method: "POST" }),
+  removeYoutube: (accountId: string) => request<AppSettings>(`/youtube/accounts/${accountId}`, { method: "DELETE" }),
+};

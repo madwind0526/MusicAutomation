@@ -485,3 +485,63 @@ test("끝난 작업만 목록에서 지울 수 있다", async () => {
   assert.equal(done.remove(finished.id), true);
   assert.equal(done.get(finished.id), null);
 });
+
+// ---------- own album picture: audio first, video composed here ----------
+
+test("영상 합성기가 있으면 오디오로 만들고 곡마다 영상으로 합친다", async () => {
+  const requested = [];
+  const composed = [];
+  const manager = new SongYueJobManager({
+    client: {
+      async generate(payload) {
+        requested.push(payload.outputFormat);
+        return { status: "completed", output: { path: `C:/Output/${payload.fileName}`, fileName: payload.fileName, format: payload.outputFormat } };
+      },
+    },
+    allocateOutput: async ({ outputFormat }) => ({ folder: "C:/Output", fileName: `0001.${outputFormat}`, path: `C:/Output/0001.${outputFormat}`, stem: "0001" }),
+    composeVideo: async ({ audioPath, outputPath, sequence }) => {
+      composed.push({ audioPath, outputPath, sequence });
+      return { source: "web" };
+    },
+  });
+
+  const job = manager.enqueue({ lyric: "가사", style: "스타일", outputFormat: "mp4", count: 2 });
+  await manager.waitForIdle();
+
+  assert.deepEqual(requested, ["wav", "wav"], "SongYUE2 only renders the audio");
+  const finished = manager.get(job.id);
+  assert.equal(finished.status, "completed");
+  assert.equal(finished.results[0].format, "mp4");
+  assert.equal(finished.results[0].fileName, "0001.mp4");
+  assert.equal(finished.results[0].coverSource, "web");
+  assert.deepEqual(composed.map((entry) => entry.sequence), [1, 2]);
+});
+
+test("mp3나 wav로 만들 때는 영상 합성을 건너뛴다", async () => {
+  let composeCalls = 0;
+  const manager = new SongYueJobManager({
+    client: stubClient(),
+    allocateOutput: countingAllocator(),
+    composeVideo: async () => { composeCalls += 1; return {}; },
+  });
+  const job = manager.enqueue({ lyric: "가사", style: "스타일", outputFormat: "mp3" });
+  await manager.waitForIdle();
+
+  assert.equal(composeCalls, 0);
+  assert.equal(manager.get(job.id).results[0].format, "mp3");
+});
+
+test("영상 합성이 실패해도 곡은 남고 사유가 경고로 기록된다", async () => {
+  const manager = new SongYueJobManager({
+    client: stubClient(),
+    allocateOutput: async ({ outputFormat }) => ({ folder: "C:/Output", fileName: `0001.${outputFormat}`, path: `C:/Output/0001.${outputFormat}`, stem: "0001" }),
+    composeVideo: async () => { throw new Error("표지 이미지를 만들지 못했습니다."); },
+  });
+  const job = manager.enqueue({ lyric: "가사", style: "스타일", outputFormat: "mp4" });
+  await manager.waitForIdle();
+
+  const finished = manager.get(job.id);
+  assert.equal(finished.status, "completed");
+  assert.equal(finished.results[0].format, "wav");
+  assert.match(finished.results[0].warnings.join(" "), /영상 만들기 실패/);
+});

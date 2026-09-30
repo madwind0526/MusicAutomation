@@ -98,6 +98,7 @@ export function toClientJob(job) {
     accountId: result.upload?.accountId ?? "",
     accountName: result.upload?.accountLabel ?? "",
     videoId: result.upload?.videoId ?? "",
+    coverSource: result.coverSource ?? "",
     localState: result.localState ?? "kept",
     localError: result.localError ?? "",
     url: result.upload?.url ?? "",

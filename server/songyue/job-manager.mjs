@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import path from "node:path";
 import { allocateOutputPath } from "./output-path.mjs";
 import { buildSongYuePayload, normalizeGenerationRequest } from "./request.mjs";
 import { SongYueError, toPublicError } from "./errors.mjs";
@@ -53,6 +54,7 @@ export class SongYueJobManager {
     maxHistory = 100,
     uploadSong = null,
     writeSidecars = null,
+    composeVideo = null,
     store = null,
     onUpdate,
   } = {}) {
@@ -76,6 +78,7 @@ export class SongYueJobManager {
     this.uploadSong = uploadSong;
     this.writeSidecars = writeSidecars;
     this.onUpdate = onUpdate;
+    this.composeVideo = composeVideo;
     this.store = store;
     this.jobs = new Map();
     this.queue = [];
@@ -256,12 +259,16 @@ export class SongYueJobManager {
         if (job.cancelRequested) throw this.#cancelledError();
         job.progress.current = index + 1;
         this.#emit(job);
+        // With a video composer the song is rendered as audio and dressed with its own picture here,
+        // instead of taking the one-size-fits-all cover SongYUE2 puts on every mp4.
+        const wantsVideo = Boolean(this.composeVideo) && job.request.outputFormat === "mp4";
+        const renderRequest = wantsVideo ? { ...job.request, outputFormat: "wav" } : job.request;
         const output = await this.allocateOutput({
           outputRoot: job.request.outputRoot,
-          outputFormat: job.request.outputFormat,
+          outputFormat: renderRequest.outputFormat,
           date: this.now(),
         });
-        const payload = buildSongYuePayload(job.request, output);
+        const payload = buildSongYuePayload(renderRequest, output);
         job.abortController = new AbortController();
         const response = await this.#generateWithBusyRetry(payload, job);
         job.abortController = null;
@@ -277,6 +284,20 @@ export class SongYueJobManager {
           applied: response.applied ?? {},
           upload: null,
         };
+        if (wantsVideo) {
+          const videoPath = path.join(output.folder, `${output.stem}.mp4`);
+          try {
+            const video = await this.composeVideo({ audioPath: result.path, outputPath: videoPath, job, sequence: index + 1 });
+            result.path = videoPath;
+            result.fileName = `${output.stem}.mp4`;
+            result.format = "mp4";
+            result.coverSource = video?.source ?? null;
+          } catch (error) {
+            // The song itself is done, so a failed picture leaves the audio file and says why.
+            result.warnings = [...result.warnings, `영상 만들기 실패: ${error.message}`];
+            console.error(`[job-manager] 영상 합성 실패 (${output.stem}):`, error);
+          }
+        }
         job.results.push(result);
         job.progress.completed = index + 1;
         this.#emit(job);

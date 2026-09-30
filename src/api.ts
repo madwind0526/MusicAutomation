@@ -46,6 +46,8 @@ export const api = {
     }),
   llmStatus: () => request<LlmStatus>("/llm/status"),
   getLibrary: () => request<Library>("/library"),
+  recoverCover: (id: string) =>
+    request<{ id: string; source: "web" | "comfy" | "graphic" }>(`/library/${encodeURIComponent(id)}/cover`, { method: "POST" }),
   deleteSong: (id: string) =>
     request<{ id: string; removed: string[]; outputRoot: string }>(`/library/${encodeURIComponent(id)}`, {
       method: "DELETE",

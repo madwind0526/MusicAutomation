@@ -17,3 +17,6 @@ Vite/API 서버 모두 `strictPort: true` 또는 고정 포트로 실행한다. 
 
 ## 업로드 후 로컬 파일 처리
 `settings.youtube.afterUpload`(keep/move/delete) + `moveFolder`. `applyAfterUpload()`(server/services/after-upload.mjs)는 YouTube 업로드가 성공(videoId 있음)한 mp4만 처리하고, 가사·스타일 txt는 항상 남긴다. 예외를 던지지 않고 실패는 result.localError에 기록한다(이미 공개된 영상을 업로드 실패로 바꾸지 않기 위해). 이동은 드라이브가 다르면 rename이 EXDEV로 실패하므로 copy+delete로 대체한다. mp3/wav는 애초에 업로드하지 않으니 건드리지 않는다.
+
+## YouTube 할당량은 프로젝트 단위
+채널·구글 계정 수와 무관하게 OAuth 클라이언트가 속한 Cloud 프로젝트 하나에 하루 합계(기본 10,000 units, 업로드 1건 약 1,600)가 적용된다. 테스트 상태 동의 화면의 갱신 토큰은 7일 뒤 만료되므로 프로덕션 게시가 필요하다.

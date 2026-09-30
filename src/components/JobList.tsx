@@ -10,6 +10,8 @@ function formatTime(iso: string) {
   return date.toLocaleString("ko-KR", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
 }
 
+const COVER_LABELS = { web: "웹 사진", comfy: "ComfyUI 그림", graphic: "그래픽" } as const;
+
 const CANCELLABLE_STATUSES = new Set(["queued", "writing", "generating", "processing", "uploading"]);
 
 interface JobListProps {
@@ -114,6 +116,7 @@ function JobCard({ job, index, connectedRoles = [], onCancel, onRetry, onUpload,
                     : song.uploadError
                       ? <span className="job-detail-error">업로드 실패: {song.uploadError}</span>
                       : <span className="job-detail-muted">{isVideo ? "업로드 안 됨" : "MP4가 아니어서 업로드하지 않음"}</span>}
+                  {song.coverSource && <span className="job-detail-muted">앨범 사진: {COVER_LABELS[song.coverSource]}</span>}
                   {song.localState === "moved" && <span className="job-detail-muted">로컬 파일 이동됨: {song.path}</span>}
                   {song.localState === "deleted" && <span className="job-detail-muted">로컬 파일 삭제됨</span>}
                   {song.localError && <span className="job-detail-error">{song.localError}</span>}

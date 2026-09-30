@@ -1,5 +1,7 @@
 ﻿import { createServer } from "node:http";
 import { spawn } from "node:child_process";
+import { mkdtemp, rename, rm } from "node:fs/promises";
+import os from "node:os";
 import { randomUUID } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
@@ -21,6 +23,7 @@ import { listDirectory } from "./services/browse.mjs";
 import { readLibrary, deleteLibrarySong } from "./services/library.mjs";
 import { YouTubeUploader, isYouTubeVideoFile } from "./services/youtube.mjs";
 import { applyAfterUpload } from "./services/after-upload.mjs";
+import { buildSongVideo, coverSeed, extractAudio } from "./services/song-video.mjs";
 import { createAuthorizationUrl, linkYoutubeChannel } from "./services/youtube-oauth.mjs";
 import {
   fromClientSettings,
@@ -151,9 +154,45 @@ async function uploadSong(result, job) {
   };
 }
 
+// Every song gets its own album picture (a free web photo, else ComfyUI, else a graphic) and the
+// video is put together here. Without ffmpeg the songs keep SongYUE2's own mp4.
+const ffmpegPath = process.env.FFMPEG_PATH || "ffmpeg";
+const canComposeVideo = Boolean(process.env.FFMPEG_PATH) || isCommandInstalled("ffmpeg");
+const coverPlans = new WeakMap();
+
+function optionalLlmClient(settings) {
+  try {
+    return llmClientFor(settings);
+  } catch {
+    return null;
+  }
+}
+
+async function composeSongVideo({ audioPath, outputPath, job, sequence }) {
+  const settings = await settingsService.load();
+  const instrumental = job.request.mode === "instrumental";
+  const built = await buildSongVideo({
+    audioPath,
+    outputPath,
+    title: job.request.title || "",
+    lyrics: instrumental ? "" : job.request.lyric,
+    style: job.request.style,
+    instrumental,
+    seed: coverSeed(job.id, sequence),
+    plan: coverPlans.get(job),
+    llm: optionalLlmClient(settings),
+    env: process.env,
+    ffmpeg: ffmpegPath,
+  });
+  coverPlans.set(job, built.plan);
+  await rm(audioPath, { force: true });
+  return { source: built.source };
+}
+
 const jobManager = new SongYueJobManager({
   client: songYueClient,
   uploadSong,
+  composeVideo: canComposeVideo ? composeSongVideo : null,
   // The job manager passes the lyric, style and the chosen candidate index for the current job.
   writeSidecars: ({ folder, stem, lyric, style, title }) => writeSongSidecars({ folder, stem, lyric, style, title }),
   store: createJobStore(path.join(ROOT, "data", "runtime", "jobs.json")),
@@ -240,6 +279,52 @@ async function handleLibraryAudio(id, response) {
 }
 
 /** Deletes a song together with its lyric and style sidecars. */
+let coverBusy = false;
+
+// Swaps the album picture of an existing mp4 song: the audio is copied out untouched, a new picture
+// is made for it, and the video is rebuilt over the old file. One at a time - ComfyUI owns the GPU.
+async function handleLibraryCover(id, response) {
+  if (!canComposeVideo) throw new SongYueError("ffmpeg를 찾을 수 없어 앨범 사진을 바꿀 수 없습니다.", { code: "FFMPEG_MISSING", status: 409 });
+  if (coverBusy) throw new SongYueError("다른 곡의 앨범 사진을 만드는 중입니다. 잠시 뒤에 다시 시도해 주세요.", { code: "COVER_BUSY", status: 409 });
+  const settings = await settingsService.load();
+  const { songs } = await readLibrary({ outputRoot: await outputRootFor(settings) });
+  const song = songs.find((item) => item.id === id);
+  if (!song) throw new SongYueError("해당 음악을 찾을 수 없습니다.", { code: "SONG_NOT_FOUND", status: 404 });
+  if (song.format !== "mp4") throw new SongYueError("앨범 사진은 mp4 영상 곡에만 바꿀 수 있습니다.", { code: "SONG_NOT_VIDEO", status: 400 });
+
+  coverBusy = true;
+  const dir = await mkdtemp(path.join(os.tmpdir(), "music-automation-recover-"));
+  const rebuilt = song.path.replace(/\.mp4$/i, ".cover-new.mp4");
+  try {
+    const audioPath = await extractAudio({ videoPath: song.path, audioPath: path.join(dir, "audio.m4a"), ffmpeg: ffmpegPath });
+    const lyricBody = String(song.lyrics ?? "").replace(/\[[^\]]*\]/g, "").trim();
+    const built = await buildSongVideo({
+      audioPath,
+      outputPath: rebuilt,
+      title: song.title,
+      lyrics: lyricBody ? song.lyrics : "",
+      style: song.style,
+      instrumental: !lyricBody,
+      // A fresh picture every time it is asked for, not the same one again.
+      seed: Date.now() % 2147483647,
+      llm: optionalLlmClient(settings),
+      env: process.env,
+      ffmpeg: ffmpegPath,
+    });
+    try {
+      await rm(song.path);
+    } catch (error) {
+      throw new SongYueError("재생 중인 파일이라 교체하지 못했습니다. 플레이어를 닫고 다시 시도해 주세요.", { code: "SONG_FILE_BUSY", status: 409, cause: error });
+    }
+    await rename(rebuilt, song.path);
+    sendJson(response, 200, { id, source: built.source });
+  } finally {
+    coverBusy = false;
+    await rm(rebuilt, { force: true }).catch(() => {});
+    await rm(dir, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
 async function handleLibraryDelete(id, response) {
   const settings = await settingsService.load();
   const outputRoot = await outputRootFor(settings);
@@ -537,6 +622,8 @@ const server = createServer(async (request, response) => {
     if (pathname === "/api/library" && method === "GET") return await handleLibrary(response);
     const libraryAudio = /^\/api\/library\/audio\/(.+)$/.exec(pathname);
     if (libraryAudio && method === "GET") return await handleLibraryAudio(decodeURIComponent(libraryAudio[1]), response);
+    const libraryCover = /^\/api\/library\/([^/]+)\/cover$/.exec(pathname);
+    if (libraryCover && method === "POST") return await handleLibraryCover(decodeURIComponent(libraryCover[1]), response);
     const librarySong = /^\/api\/library\/([^/]+)$/.exec(pathname);
     if (librarySong && method === "DELETE") return await handleLibraryDelete(decodeURIComponent(librarySong[1]), response);
     if (pathname === "/api/llm/status" && method === "GET") return await handleLlmStatus(response);

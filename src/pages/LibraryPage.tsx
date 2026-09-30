@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { FileAudio, FolderOpen, LoaderCircle, Pause, Play, Search, SlidersHorizontal, Trash2, X } from "lucide-react";
+import { FileAudio, FolderOpen, ImagePlus, LoaderCircle, Pause, Play, Search, SlidersHorizontal, Trash2, X } from "lucide-react";
 import { api } from "../api";
 import type { LibrarySong } from "../types";
 
@@ -16,6 +16,9 @@ export function LibraryPage({ focusStem = "", onFocusHandled }: { focusStem?: st
   const [notice, setNotice] = useState("");
   const [pendingDelete, setPendingDelete] = useState<LibrarySong | null>(null);
   const [selected, setSelected] = useState<LibrarySong | null>(null);
+  const [coverProgress, setCoverProgress] = useState("");
+  // Bumped after a picture is swapped so the player and any open video reload the rebuilt file.
+  const [coverVersion, setCoverVersion] = useState(0);
 
   const load = useCallback(async () => {
     try {
@@ -60,6 +63,28 @@ export function LibraryPage({ focusStem = "", onFocusHandled }: { focusStem?: st
     onFocusHandled?.();
   }, [focusStem, loading, songs, onFocusHandled]);
 
+  // One song at a time: ComfyUI and the web lookup are slow, and the server only rebuilds one video at once.
+  const recoverAll = useCallback(async () => {
+    const videos = songs.filter((song) => song.format === "mp4");
+    if (!videos.length) return;
+    setError("");
+    setNotice("");
+    let done = 0;
+    const failed: string[] = [];
+    for (const song of videos) {
+      setCoverProgress(`앨범 사진을 바꾸는 중 ${done + 1}/${videos.length} · ${song.title}`);
+      try {
+        await api.recoverCover(song.id);
+      } catch (cause) {
+        failed.push(`${song.title}: ${cause instanceof Error ? cause.message : "실패"}`);
+      }
+      done += 1;
+    }
+    setCoverProgress("");
+    setCoverVersion((value) => value + 1);
+    setNotice(`앨범 사진 교체 완료: ${videos.length - failed.length}/${videos.length}곡${failed.length ? ` (실패: ${failed.join(" / ")})` : ""}`);
+  }, [songs]);
+
   const term = query.trim().toLowerCase();
   const visible = songs.filter((song) => {
     if (!term) return true;
@@ -76,6 +101,9 @@ export function LibraryPage({ focusStem = "", onFocusHandled }: { focusStem?: st
       <div className="library-tools">
         <label><Search /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="제목, 가사, 스타일 검색" /></label>
         <button aria-label="필터"><SlidersHorizontal /></button>
+        <button type="button" className="soft-button" disabled={Boolean(coverProgress) || !songs.some((song) => song.format === "mp4")} onClick={() => void recoverAll()}>
+          {coverProgress ? <LoaderCircle className="spin" /> : <ImagePlus />} 앨범 사진 전부 바꾸기
+        </button>
       </div>
     </div>
 
@@ -83,6 +111,7 @@ export function LibraryPage({ focusStem = "", onFocusHandled }: { focusStem?: st
 
     {error && <p className="form-message">{error}</p>}
     {notice && <p className="form-message form-message-ok">{notice}</p>}
+    {coverProgress && <p className="library-status"><LoaderCircle className="spin" /> {coverProgress}</p>}
     {loading && <p className="library-status"><LoaderCircle className="spin" /> 보관함을 불러오는 중입니다.</p>}
     {!loading && !error && songs.length === 0 && <p className="library-status">아직 저장된 음악이 없습니다. 곡을 생성하면 여기에 표시됩니다.</p>}
 
@@ -124,7 +153,7 @@ export function LibraryPage({ focusStem = "", onFocusHandled }: { focusStem?: st
     {visible.length === 0 && !loading && songs.length > 0 && <p className="library-status">검색 결과가 없습니다.</p>}
 
     {pendingDelete && <DeleteDialog song={pendingDelete} onCancel={() => setPendingDelete(null)} onConfirm={() => void remove(pendingDelete)} />}
-    {selected && <SongDialog song={selected} onClose={() => setSelected(null)} />}
+    {selected && <SongDialog song={selected} version={coverVersion} onClose={() => setSelected(null)} onCoverChanged={() => setCoverVersion((value) => value + 1)} />}
   </section>;
 }
 
@@ -260,8 +289,24 @@ function AudioBar({ src, title }: { src: string; title: string }) {
   </>;
 }
 
-function SongDialog({ song, onClose }: { song: LibrarySong; onClose: () => void }) {
+function SongDialog({ song, version, onClose, onCoverChanged }: { song: LibrarySong; version: number; onClose: () => void; onCoverChanged: () => void }) {
   const closeRef = useRef<HTMLButtonElement>(null);
+  const [working, setWorking] = useState(false);
+  const [message, setMessage] = useState("");
+
+  async function newCover() {
+    setWorking(true);
+    setMessage("");
+    try {
+      await api.recoverCover(song.id);
+      onCoverChanged();
+      setMessage("앨범 사진을 새로 만들었습니다.");
+    } catch (cause) {
+      setMessage(cause instanceof Error ? cause.message : "앨범 사진을 바꾸지 못했습니다.");
+    } finally {
+      setWorking(false);
+    }
+  }
 
   useEffect(() => {
     closeRef.current?.focus();
@@ -278,12 +323,18 @@ function SongDialog({ song, onClose }: { song: LibrarySong; onClose: () => void 
         <div><span className="eyebrow">{song.fileName}</span><h2>{song.title}</h2></div>
         <button ref={closeRef} type="button" className="icon-button" onClick={onClose} aria-label="닫기"><X /></button>
       </header>
-      <AudioBar src={song.audioUrl} title={song.title} />
+      <AudioBar key={version} src={`${song.audioUrl}?v=${version}`} title={song.title} />
       <div className="song-dialog-body">
         <section><h3>가사</h3><pre className="song-text">{song.lyrics || "저장된 가사가 없습니다."}</pre></section>
         <section><h3>스타일</h3><pre className="song-text">{song.style || "저장된 스타일이 없습니다."}</pre></section>
       </div>
       <footer>
+        {song.format === "mp4" && (
+          <button type="button" className="ghost-button" disabled={working} onClick={() => void newCover()}>
+            {working ? <LoaderCircle className="spin" size={13} /> : <ImagePlus size={13} />} 앨범 사진 새로 만들기
+          </button>
+        )}
+        {message && <span>{message}</span>}
         <span>{song.format.toUpperCase()}</span>
         {song.size !== null && <span>{(song.size / 1024 / 1024).toFixed(1)} MB</span>}
         {song.modifiedAt && <span>{new Date(song.modifiedAt).toLocaleString("ko-KR")}</span>}

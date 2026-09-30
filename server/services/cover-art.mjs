@@ -1,0 +1,376 @@
+import { spawn } from "node:child_process";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+
+export const COVER_WIDTH = 1280;
+export const COVER_HEIGHT = 720;
+// Free stock photos only (Pixabay license): a picture pulled from an arbitrary web page would put a
+// copyright claim on every video uploaded to the channel.
+const PIXABAY_URL = "https://pixabay.com/api/";
+const FONT_CANDIDATES = ["C:/Windows/Fonts/malgun.ttf", "C:/Windows/Fonts/malgunbd.ttf", "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc"];
+const FALLBACK_QUERIES = ["quiet street night", "rainy window", "sunset sky", "misty mountain", "empty road", "city lights night", "calm sea", "autumn forest"];
+
+export function hashText(text) {
+  let hash = 2166136261;
+  for (const char of String(text)) {
+    hash ^= char.codePointAt(0);
+    hash = Math.imul(hash, 16777619) >>> 0;
+  }
+  return hash >>> 0;
+}
+
+const oneLine = (value, max) => String(value ?? "").replace(/\s+/g, " ").trim().slice(0, max);
+const asciiOnly = (value) => oneLine(String(value ?? "").replace(/[^ -~]/g, " "), 200);
+
+// ---------- what the picture should show ----------
+
+const PLAN_SYSTEM_PROMPT = `You choose picture ideas for a song's album cover.
+Answer with one JSON object only, no commentary and no code fence.
+
+Rules:
+- "queries": 3 stock photo search queries in English, each 2 to 4 words, about concrete things a camera can photograph (place, weather, light, an object) that fit the imagery of the song.
+- "scene": one English sentence describing a wordless painterly picture of the same imagery. No text, letters or signs in it.
+- Never use the singer, the language of the song or the music genre as the subject. Different songs must get different pictures.`;
+
+/**
+ * The title and lyrics say what the song is about, so the picture is planned from them. The model
+ * answers in English because stock photo search and the image model do not understand Korean, and a
+ * Korean line in an image prompt gets drawn into the picture as letters.
+ */
+export async function planCover({ title, lyrics, style, instrumental }, client) {
+  const fallback = { queries: [], scene: "" };
+  if (!client) return fallback;
+  try {
+    const raw = await client.complete(
+      PLAN_SYSTEM_PROMPT,
+      `Song title: ${oneLine(title, 80) || "untitled"}
+Music style: ${asciiOnly(style)}
+${instrumental ? "This is an instrumental piece." : `Lyrics:\n${oneLine(String(lyrics ?? "").replace(/\[[^\]]*\]/g, " "), 900)}`}
+JSON shape: {"queries":["query one","query two","query three"],"scene":"one sentence"}`,
+    );
+    const start = raw.indexOf("{");
+    const end = raw.lastIndexOf("}");
+    const parsed = JSON.parse(raw.slice(start, end + 1));
+    const queries = (Array.isArray(parsed.queries) ? parsed.queries : [])
+      .map((query) => asciiOnly(query))
+      .filter((query) => query.length >= 3)
+      .slice(0, 4);
+    return { queries, scene: asciiOnly(parsed.scene) };
+  } catch {
+    return fallback;
+  }
+}
+
+// ---------- 1. free stock photo ----------
+
+export function pickPhoto(hits, seed) {
+  const usable = (hits ?? []).filter((hit) => hit.largeImageURL && hit.imageWidth >= COVER_WIDTH && hit.imageHeight >= COVER_HEIGHT);
+  // Close to 16:9 first, so little is cropped away; the seed then spreads songs over the best twenty.
+  usable.sort((a, b) => Math.abs(Math.log(a.imageWidth / a.imageHeight / (16 / 9))) - Math.abs(Math.log(b.imageWidth / b.imageHeight / (16 / 9))));
+  const best = usable.slice(0, 20);
+  return best.length ? best[Math.abs(Number(seed) || 0) % best.length] : null;
+}
+
+export async function fetchPhoto({ apiKey, queries, seed, fetchImpl = globalThis.fetch }) {
+  if (!apiKey) return null;
+  const list = [...(queries ?? []), FALLBACK_QUERIES[Math.abs(Number(seed) || 0) % FALLBACK_QUERIES.length]];
+  for (const query of list) {
+    const params = new URLSearchParams({
+      key: apiKey,
+      q: query,
+      image_type: "photo",
+      orientation: "horizontal",
+      min_width: String(COVER_WIDTH),
+      min_height: String(COVER_HEIGHT),
+      safesearch: "true",
+      order: "popular",
+      per_page: "50",
+    });
+    const response = await fetchImpl(`${PIXABAY_URL}?${params}`);
+    if (!response.ok) throw new Error(`Pixabay ${response.status}`);
+    const hit = pickPhoto((await response.json()).hits, seed);
+    if (!hit) continue;
+    const picture = await fetchImpl(hit.largeImageURL);
+    if (!picture.ok) throw new Error(`Pixabay image ${picture.status}`);
+    return Buffer.from(await picture.arrayBuffer());
+  }
+  return null;
+}
+
+// ---------- 2. ComfyUI ----------
+
+// Each profile is one image model: how to find its files among what ComfyUI has installed, and the
+// workflow that runs it. The models were checked against ComfyUI's own template workflows. H3 (MiniMax)
+// is a video model - a still would have to be cut out of a generated clip - so it is not one of them.
+const first = (names, patterns) => {
+  for (const pattern of patterns) {
+    const found = names.find((name) => pattern.test(name));
+    if (found) return found;
+  }
+  return null;
+};
+const optionsOf = (info, node, field) => (info?.[node]?.input?.required?.[field]?.[0] ?? []).filter((item) => typeof item === "string");
+
+const NEGATIVE_QWEN = "低分辨率，低画质，肢体畸形，手指畸形，画面过饱和，蜡像感，人脸无细节，过度光滑，画面具有AI感。构图混乱。文字模糊，扭曲";
+
+function loaders(models, clipType) {
+  return {
+    1: { class_type: "UNETLoader", inputs: { unet_name: models.unet, weight_dtype: "default" } },
+    2: { class_type: "CLIPLoader", inputs: { clip_name: models.clip, type: clipType, device: "default" } },
+    3: { class_type: "VAELoader", inputs: { vae_name: models.vae } },
+  };
+}
+
+export const COMFY_PROFILES = Object.freeze({
+  // Krea 2 Turbo: 8 steps, follows a scene description closely.
+  krea2: {
+    label: "Krea 2 Turbo",
+    pick: (info) => {
+      const unet = first(optionsOf(info, "UNETLoader", "unet_name"), [/krea2_turbo_fp8_scaled/i, /krea2_turbo_fp8\.safetensors/i, /krea2_turbo_nvfp4/i]);
+      const clip = first(optionsOf(info, "CLIPLoader", "clip_name"), [/qwen3vl_4b_fp8_scaled/i]);
+      const vae = first(optionsOf(info, "VAELoader", "vae_name"), [/(^|[\\/])qwen_image_vae\.safetensors$/i]);
+      return unet && clip && vae ? { unet, clip, vae } : null;
+    },
+    build: ({ models, prompt, seed, width, height }) => ({
+      ...loaders(models, "krea2"),
+      4: { class_type: "CLIPTextEncode", inputs: { text: prompt, clip: ["2", 0] } },
+      5: { class_type: "ConditioningZeroOut", inputs: { conditioning: ["4", 0] } },
+      6: { class_type: "EmptyLatentImage", inputs: { width, height, batch_size: 1 } },
+      7: { class_type: "KSampler", inputs: { model: ["1", 0], seed, steps: 8, cfg: 1.0, sampler_name: "euler", scheduler: "simple", positive: ["4", 0], negative: ["5", 0], latent_image: ["6", 0], denoise: 1.0 } },
+      8: { class_type: "VAEDecode", inputs: { samples: ["7", 0], vae: ["3", 0] } },
+      9: { class_type: "PreviewImage", inputs: { images: ["8", 0] } },
+    }),
+  },
+  // FLUX.2 klein 4B (distilled): 4 steps.
+  flux2: {
+    label: "FLUX.2 klein",
+    pick: (info) => {
+      const unet = first(optionsOf(info, "UNETLoader", "unet_name"), [/flux-2-klein-4b\.safetensors$/i]);
+      const clip = first(optionsOf(info, "CLIPLoader", "clip_name"), [/(^|[\\/])qwen_3_4b\.safetensors$/i]);
+      const vae = first(optionsOf(info, "VAELoader", "vae_name"), [/flux2[\\/]flux2-vae\.safetensors$/i]);
+      return unet && clip && vae ? { unet, clip, vae } : null;
+    },
+    build: ({ models, prompt, seed, width, height }) => ({
+      ...loaders(models, "flux2"),
+      4: { class_type: "CLIPTextEncode", inputs: { text: prompt, clip: ["2", 0] } },
+      5: { class_type: "ConditioningZeroOut", inputs: { conditioning: ["4", 0] } },
+      6: { class_type: "KSamplerSelect", inputs: { sampler_name: "euler" } },
+      7: { class_type: "Flux2Scheduler", inputs: { steps: 4, width, height } },
+      8: { class_type: "CFGGuider", inputs: { model: ["1", 0], positive: ["4", 0], negative: ["5", 0], cfg: 1 } },
+      9: { class_type: "EmptyFlux2LatentImage", inputs: { width, height, batch_size: 1 } },
+      10: { class_type: "RandomNoise", inputs: { noise_seed: seed } },
+      11: { class_type: "SamplerCustomAdvanced", inputs: { noise: ["10", 0], guider: ["8", 0], sampler: ["6", 0], sigmas: ["7", 0], latent_image: ["9", 0] } },
+      12: { class_type: "VAEDecode", inputs: { samples: ["11", 0], vae: ["3", 0] } },
+      13: { class_type: "PreviewImage", inputs: { images: ["12", 0] } },
+    }),
+  },
+  // Qwen-Image 2512: the most faithful to a long description, and the slowest.
+  qwen: {
+    label: "Qwen-Image 2512",
+    pick: (info) => {
+      const unet = first(optionsOf(info, "UNETLoader", "unet_name"), [/qwen_image_2512-nvfp4/i, /qwen_image_2512_fp8/i]);
+      const clip = first(optionsOf(info, "CLIPLoader", "clip_name"), [/qwen_2\.5_vl_7b_fp8_scaled/i]);
+      const vae = first(optionsOf(info, "VAELoader", "vae_name"), [/qwen[\\/]qwen_image_vae\.safetensors$/i, /(^|[\\/])qwen_image_vae\.safetensors$/i]);
+      return unet && clip && vae ? { unet, clip, vae } : null;
+    },
+    build: ({ models, prompt, seed, width, height }) => ({
+      ...loaders(models, "qwen_image"),
+      4: { class_type: "CLIPTextEncode", inputs: { text: prompt, clip: ["2", 0] } },
+      5: { class_type: "CLIPTextEncode", inputs: { text: NEGATIVE_QWEN, clip: ["2", 0] } },
+      6: { class_type: "ModelSamplingAuraFlow", inputs: { model: ["1", 0], shift: 3.1 } },
+      7: { class_type: "EmptySD3LatentImage", inputs: { width, height, batch_size: 1 } },
+      8: { class_type: "KSampler", inputs: { model: ["6", 0], seed, steps: 30, cfg: 4, sampler_name: "euler", scheduler: "simple", positive: ["4", 0], negative: ["5", 0], latent_image: ["7", 0], denoise: 1.0 } },
+      9: { class_type: "VAEDecode", inputs: { samples: ["8", 0], vae: ["3", 0] } },
+      10: { class_type: "PreviewImage", inputs: { images: ["9", 0] } },
+    }),
+  },
+  // Z-Image Turbo: the older model SongYUE2 uses for its own covers.
+  zimage: {
+    label: "Z-Image Turbo",
+    pick: (info) => {
+      const unet = first(optionsOf(info, "UNETLoader", "unet_name"), [/z[_-]?image[_-]?turbo.*nvfp4/i, /z[_-]?image[_-]?turbo.*fp8/i, /z[_-]?image[_-]?turbo.*bf16/i]);
+      const clip = first(optionsOf(info, "CLIPLoader", "clip_name"), [/qwen_3_4b_fp8_mixed/i, /qwen_3_4b_fp4_mixed/i, /qwen_3_4b\.safetensors$/i]);
+      const vae = first(optionsOf(info, "VAELoader", "vae_name"), [/(^|[\\/])ae\.safetensors$/i]);
+      return unet && clip && vae ? { unet, clip, vae } : null;
+    },
+    build: ({ models, prompt, seed, width, height }) => ({
+      ...loaders(models, "lumina2"),
+      4: { class_type: "CLIPTextEncode", inputs: { text: prompt, clip: ["2", 0] } },
+      5: { class_type: "ConditioningZeroOut", inputs: { conditioning: ["4", 0] } },
+      6: { class_type: "ModelSamplingAuraFlow", inputs: { model: ["1", 0], shift: 3.0 } },
+      7: { class_type: "EmptySD3LatentImage", inputs: { width, height, batch_size: 1 } },
+      8: { class_type: "KSampler", inputs: { model: ["6", 0], seed, steps: 8, cfg: 1.0, sampler_name: "res_multistep", scheduler: "simple", positive: ["4", 0], negative: ["5", 0], latent_image: ["7", 0], denoise: 1.0 } },
+      9: { class_type: "VAEDecode", inputs: { samples: ["8", 0], vae: ["3", 0] } },
+      10: { class_type: "PreviewImage", inputs: { images: ["9", 0] } },
+    }),
+  },
+});
+
+// Newest and fastest first; the first one whose files are installed is used.
+export const COMFY_AUTO_ORDER = Object.freeze(["krea2", "flux2", "qwen", "zimage"]);
+
+export function buildComfyPrompt(scene, style) {
+  const styleWords = asciiOnly(style).replace(/\b(?:male|female)\b|\bvocals?\b|\bsingers?\b|\bduet\b/gi, " ").replace(/\s{2,}/g, " ").trim().slice(0, 160);
+  return [
+    "Wordless purely visual album cover artwork, cinematic painterly illustration, rich atmosphere, balanced wide composition, a scene without any signs, captions, letters, numbers or handwriting.",
+    scene ? `Scene: ${scene}` : "",
+    styleWords ? `Mood of the music: ${styleWords}.` : "",
+  ].filter(Boolean).join(" ");
+}
+
+/**
+ * Makes one picture with the chosen ComfyUI model (`model` is a profile name or "auto") and returns
+ * the image bytes, or null when ComfyUI is not running or the model files are not installed.
+ */
+export async function generateComfyImage({ endpoint, prompt, seed, model = "auto", width = 1344, height = 768, timeoutMs = 300000, fetchImpl = globalThis.fetch, sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)) }) {
+  const json = async (url, init) => {
+    const response = await fetchImpl(url, init);
+    if (!response.ok) throw new Error(`ComfyUI ${response.status}`);
+    return response.json();
+  };
+  const alive = await fetchImpl(`${endpoint}/system_stats`, { signal: AbortSignal.timeout(2500) }).then((response) => response.ok, () => false);
+  if (!alive) return null;
+
+  const info = Object.assign({}, ...(await Promise.all(["UNETLoader", "CLIPLoader", "VAELoader"].map((node) => json(`${endpoint}/object_info/${node}`).catch(() => ({}))))));
+  const candidates = model === "auto" ? COMFY_AUTO_ORDER : [model];
+  let chosen = null;
+  for (const name of candidates) {
+    const profile = COMFY_PROFILES[name];
+    const models = profile?.pick(info);
+    if (models) {
+      chosen = { profile, models };
+      break;
+    }
+  }
+  if (!chosen) return null;
+
+  const queued = await json(`${endpoint}/prompt`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ prompt: chosen.profile.build({ models: chosen.models, prompt, seed, width, height }) }),
+  });
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const entry = (await json(`${endpoint}/history/${queued.prompt_id}`))[queued.prompt_id];
+    if (entry?.status?.status_str === "error") {
+      const failure = (entry.status.messages ?? []).find((message) => message[0] === "execution_error");
+      throw new Error(failure?.[1]?.exception_message ?? "ComfyUI reported an error");
+    }
+    if (entry?.status?.completed) {
+      const image = Object.values(entry.outputs ?? {}).flatMap((node) => node.images ?? [])[0];
+      if (!image) throw new Error("ComfyUI returned no picture");
+      const query = new URLSearchParams({ filename: image.filename, subfolder: image.subfolder ?? "", type: image.type ?? "temp" });
+      const picture = await fetchImpl(`${endpoint}/view?${query}`);
+      if (!picture.ok) throw new Error(`ComfyUI view ${picture.status}`);
+      return Buffer.from(await picture.arrayBuffer());
+    }
+    await sleep(1000);
+  }
+  throw new Error("cover generation timed out");
+}
+
+// ---------- 3. graphic ----------
+
+function hslToHex(hue, saturation, lightness) {
+  const a = saturation * Math.min(lightness, 1 - lightness);
+  const channel = (n) => {
+    const k = (n + hue / 30) % 12;
+    return Math.round(255 * (lightness - a * Math.max(-1, Math.min(k - 3, 9 - k, 1))));
+  };
+  return [channel(0), channel(8), channel(4)].map((value) => value.toString(16).padStart(2, "0")).join("");
+}
+
+export function graphicColors(seedText) {
+  const hash = hashText(seedText);
+  const hue = hash % 360;
+  return { from: hslToHex(hue, 0.62, 0.38), to: hslToHex((hue + 42) % 360, 0.7, 0.16) };
+}
+
+// Wide (Hangul, CJK) characters count 1 and Latin ones about half, so a line holds about the same width.
+export function wrapTitle(title, unitsPerLine = 14, maxLines = 3) {
+  const units = (text) => [...text].reduce((sum, char) => sum + (/[ -~]/.test(char) ? 0.55 : 1), 0);
+  const lines = [];
+  let line = "";
+  for (const char of String(title ?? "").replace(/\s+/g, " ").trim()) {
+    if (units(line + char) > unitsPerLine && line.trim()) {
+      const space = line.lastIndexOf(" ");
+      if (char !== " " && space > 0) {
+        lines.push(line.slice(0, space).trim());
+        line = line.slice(space + 1);
+      } else {
+        lines.push(line.trim());
+        line = "";
+      }
+      if (lines.length === maxLines) break;
+    }
+    line += char;
+  }
+  if (lines.length < maxLines && line.trim()) lines.push(line.trim());
+  return lines.filter(Boolean);
+}
+
+const filterPath = (file) => file.replace(/\\/g, "/").replace(/:/g, "\\:");
+
+export async function makeGraphicImage({ title, seedText, ffmpeg = "ffmpeg", spawnImpl = spawn, fontExists = (file) => readFile(file).then(() => true, () => false) }) {
+  const { from, to } = graphicColors(seedText || title);
+  const dir = await mkdtemp(path.join(os.tmpdir(), "music-automation-graphic-"));
+  try {
+    let font = null;
+    for (const candidate of FONT_CANDIDATES) {
+      if (await fontExists(candidate)) {
+        font = candidate;
+        break;
+      }
+    }
+    const filters = ["vignette=angle=PI/4"];
+    const lines = wrapTitle(title);
+    if (font && lines.length) {
+      const fontSize = lines.length > 2 ? 78 : 92;
+      const gap = 24;
+      const top = Math.round(COVER_HEIGHT / 2 - (lines.length * fontSize + (lines.length - 1) * gap) / 2);
+      for (const [index, text] of lines.entries()) {
+        const file = path.join(dir, `line${index}.txt`);
+        await writeFile(file, text, "utf8");
+        filters.push(`drawtext=fontfile='${filterPath(font)}':textfile='${filterPath(file)}':fontsize=${fontSize}:fontcolor=white:x=(w-text_w)/2:y=${top + index * (fontSize + gap)}:shadowcolor=black@0.45:shadowx=3:shadowy=3`);
+      }
+    }
+    const output = path.join(dir, "cover.jpg");
+    const args = ["-v", "error", "-y", "-f", "lavfi", "-i", `gradients=s=${COVER_WIDTH}x${COVER_HEIGHT}:c0=0x${from}:c1=0x${to}:x0=0:y0=0:x1=${COVER_WIDTH}:y1=${COVER_HEIGHT}:d=1:r=1`, "-vf", filters.join(","), "-frames:v", "1", "-q:v", "2", output];
+    await new Promise((resolve, reject) => {
+      const child = spawnImpl(ffmpeg, args, { windowsHide: true });
+      child.once("error", reject);
+      child.once("close", (code) => (code === 0 ? resolve() : reject(new Error(`ffmpeg exited with code ${code}`))));
+    });
+    return await readFile(output);
+  } finally {
+    await rm(dir, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
+// ---------- the chain ----------
+
+export const COVER_SOURCE_LABELS = Object.freeze({ web: "웹 사진", comfy: "ComfyUI", graphic: "그래픽" });
+
+/**
+ * Tries the sources in order - a free web photo, then ComfyUI, then a generated graphic - and returns
+ * the first picture. A source that is not set up, finds nothing or fails just hands over to the next
+ * one, so a song never ends up without a cover.
+ */
+export async function findCoverImage({ sources, order = ["web", "comfy", "graphic"] }) {
+  const notes = [];
+  for (const name of order) {
+    try {
+      const buffer = await sources[name]?.();
+      if (buffer?.length) return { buffer, source: name, notes };
+      notes.push(`${COVER_SOURCE_LABELS[name]}: 사용할 수 있는 이미지가 없습니다.`);
+    } catch (error) {
+      notes.push(`${COVER_SOURCE_LABELS[name]}: ${error.message}`);
+    }
+  }
+  return { buffer: null, source: null, notes };
+}
+
+export function imageExtension(buffer) {
+  return buffer.subarray(0, 4).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47])) ? ".png" : ".jpg";
+}

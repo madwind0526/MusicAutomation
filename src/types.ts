@@ -91,6 +91,8 @@ export interface JobSong {
   videoId: string;
   url: string;
   uploadError: string;
+  /** Where the album picture came from: a free web photo, ComfyUI or a generated graphic. */
+  coverSource: "web" | "comfy" | "graphic" | "";
   /** What became of the local video after a successful upload. */
   localState: "kept" | "moved" | "deleted";
   localError: string;

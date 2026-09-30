@@ -1,5 +1,5 @@
 # Project State
 
-- Wave: 1
+- Wave: 2
 - Cache Status: CLEAN
-- Status: 핵심 파이프라인 구현 및 실사용 검증 완료. 마무리 작업(폴더 선택 UI, 사이드카 누락 원인, 큐 재시도 UI) 남음.
+- Status: 폴더 선택 UI, 사이드카 실패 로그, 작업 큐 취소/재시도까지 구현 완료. 테스트 103개 전부 통과.

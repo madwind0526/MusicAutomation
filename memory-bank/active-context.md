@@ -1,8 +1,8 @@
 # Active Context
 
-- 핵심 파이프라인(가사/스타일 생성, SongYUE2 연동, 사이드카 저장, YouTube 자동 업로드) 구현 완료. 테스트 92개 전부 통과, 실제 곡 8개 생성 및 채널 연결까지 실사용 검증됨 (2026-09-30).
-- git 저장소 초기화 및 첫 커밋 완료 (2026-09-30). `.env`, `data/runtime/`(시크릿), `output/`은 .gitignore로 제외.
-- 남은 작업: CreatePage/SettingsPage의 "저장 폴더 선택" 버튼에 onClick 없음 — 폴더 다이얼로그 미연결.
-- 남은 작업: `output/260930-3.mp4`, `-4`, `-5`, `-8`에 가사·스타일 사이드카가 없음 — 연주곡이라 그런지 저장 실패인지 원인 미확인.
-- 남은 작업: QueuePage에 실패 작업 재시도/취소 UI 없음.
-- 다음 세션 시작 시: 위 3개 남은 작업 중 우선순위 확인 후 진행.
+- 남아 있던 3개 항목(폴더 선택 버튼, 사이드카 누락 로그, 큐 취소/재시도) 모두 구현 완료 및 브라우저/curl로 실제 동작 확인 (2026-09-30).
+- 폴더 선택: `/api/browse` + `FolderPickerModal`로 서버사이드 탐색기 구현 (MeetingNote 프로젝트의 FileNavigator 패턴을 Electron 없이 이식). CreatePage/SettingsPage 양쪽에 연결됨.
+- 취소/재시도: `job-manager.retry()` 신규 추가, `POST /api/jobs/:id/cancel`·`/retry` 라우트 연결, JobList의 장식용 버튼들을 실제 동작으로 교체.
+- 사이드카 저장 실패 시 `console.error` 로그 추가 (job-manager.mjs) — 이전엔 실패해도 흔적이 안 남았음.
+- 테스트 92→103개로 증가, 전부 통과. typecheck/build 모두 클린.
+- 다음 세션 시작 시: JobList의 재생/폴더 열기/업로드/더보기 버튼은 여전히 장식용(onClick 없음) — 필요 시 다음 작업으로.

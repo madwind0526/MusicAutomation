@@ -12,5 +12,11 @@
 ## 커스텀 오디오 플레이어 (Edge 네이티브 컨트롤 이슈)
 `src/pages/LibraryPage.tsx`의 `AudioBar` — `<audio controls>`의 Edge 네이티브 컨트롤 바가 다크 테마 다이얼로그 안에서 밝은 시스템 배경으로 렌더링되어 흰색 판처럼 보이는 문제가 있어, 재생/탐색 바를 직접 구현함. 다크 테마 UI에서 오디오 재생 UI가 필요하면 네이티브 컨트롤 대신 커스텀 바를 우선 고려.
 
+## Electron 없는 프로젝트의 폴더 선택 (서버사이드 탐색기)
+브라우저는 보안상 JS로 OS 절대경로를 얻을 수 없고(`showDirectoryPicker()`도 핸들만 줌), Electron 없이는 네이티브 다이얼로그도 못 쓴다. 해결책은 로컬에서 도는 서버가 대신 `fs.readdir`로 디렉토리를 읽어 절대경로를 돌려주는 것 — `server/services/browse.mjs`의 `listDirectory()` + `/api/browse` GET 라우트, 프론트는 `src/lib/filePicker.ts`(요청/resolve 페어를 등록하는 host 패턴) + `FolderPickerModal`/`FolderPickerHost`. `C:\Claude\MeetingNote`의 `FileNavigatorModal`/`filePicker.ts`가 원형(그 프로젝트는 Electron IPC 경로도 겸하지만, 웹 전용 fetch 경로만 떼어내 재사용 가능). 다른 Electron 없는 프로젝트에서 폴더/파일 선택이 필요하면 이 패턴부터 재사용할 것.
+
+## 작업 재시도는 새 작업으로, 기존 작업을 되살리지 않는다
+`job-manager.retry(id)`는 끝난 작업(`completed`/`failed`/`cancelled`)의 `request`를 그대로 `enqueue()`에 다시 넣어 새 job을 만든다. 기존 작업 객체를 상태만 되돌려 재사용하면 이미 `completedAt`이 찍혔고 드레인 루프의 정리 대상이 될 수 있어 경합이 생긴다 - 새 job으로 만드는 편이 안전하고, `normalizeGenerationRequest`가 자기 출력(`style`, `styleIndex: null` 등)을 다시 입력으로 받아도 그대로 통과하도록 멱등하게 짜여 있어 가능하다.
+
 ## Job manager 순차 처리
 `server/songyue/job-manager.mjs` — 여러 곡을 병렬이 아니라 순차로 생성하고, SongYUE busy 응답은 재시도한다. YouTube 업로드도 마찬가지로 한 곡씩 순차 업로드(업로드 실패는 해당 곡에만 기록, 배치 전체를 막지 않음).

@@ -1,2 +1,16 @@
 # Patterns
 
+## LLM 제공자 fallback 체인
+`server/services/llm.mjs` — 설정에서 고른 제공자를 체인 맨 앞에 놓고, 나머지는 Claude CLI → OpenCode CLI → Ollama 순으로 시도한다. 각 제공자는 endpoint/model이 비어 있으면 체인에서 자동 제외되고, 이미 체인에 있는 제공자는 중복 추가하지 않는다. 실패 시 전환 사유를 콜백으로 알리고, 전부 실패하면 각 제공자의 실패 사유를 모아 함께 보고한다.
+
+## 모델 지시문은 영어, 결과물은 한국어
+가사/스타일/번역 프롬프트 전부 "모델에 보내는 지시는 영어로만, 생성되는 가사는 한국어로" 원칙을 지킨다 (`server/services/llm.mjs` 테스트에 명시). 새 LLM 기능을 추가할 때도 이 분리를 유지할 것.
+
+## 파일명 기반 곡 저장 (사이드카 패턴)
+`server/songyue/sidecar.mjs`, `server/songyue/output-path.mjs` — 곡은 `{YYMMDD}-{serial}.{ext}`로 저장하고 같은 이름으로 `-lyric.txt`, `-style.txt`를 나란히 둔다. 제목은 사이드카가 아니라 별도 색인 파일(`output/.songs.json`)에 모아서, 사이드카가 없어도 색인만으로 제목 표시가 가능하게 한다.
+
+## 커스텀 오디오 플레이어 (Edge 네이티브 컨트롤 이슈)
+`src/pages/LibraryPage.tsx`의 `AudioBar` — `<audio controls>`의 Edge 네이티브 컨트롤 바가 다크 테마 다이얼로그 안에서 밝은 시스템 배경으로 렌더링되어 흰색 판처럼 보이는 문제가 있어, 재생/탐색 바를 직접 구현함. 다크 테마 UI에서 오디오 재생 UI가 필요하면 네이티브 컨트롤 대신 커스텀 바를 우선 고려.
+
+## Job manager 순차 처리
+`server/songyue/job-manager.mjs` — 여러 곡을 병렬이 아니라 순차로 생성하고, SongYUE busy 응답은 재시도한다. YouTube 업로드도 마찬가지로 한 곡씩 순차 업로드(업로드 실패는 해당 곡에만 기록, 배치 전체를 막지 않음).

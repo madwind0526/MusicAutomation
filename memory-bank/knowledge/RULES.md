@@ -1,2 +1,13 @@
 # Rules
 
+## 포트는 중앙에서만 배정
+API 4312, Vite UI 5181, SongYUE2 4311 — 전부 `C:\Claude\PORTS.md`에 등록된 값. 변경 시 반드시 그 표부터 갱신.
+
+## Vite host는 반드시 명시적 IPv4
+`vite.config.ts`에서 `host: "127.0.0.1"`을 명시하지 않으면 Vite가 `[::1]`(IPv6 루프백)에만 바인딩되어 `http://127.0.0.1:5181`이 거부된다. LAN(모바일 등)에서 접속하려면 `0.0.0.0`으로 바꿔야 하며, 작업 후 다시 `127.0.0.1`로 되돌릴 것 — API 서버(`server/index.mjs`)는 `127.0.0.1` 그대로 둬도 된다 (Vite가 서버 프로세스 내부에서 프록시하므로 LAN 노출 불필요).
+
+## 시크릿은 settings.json과 분리 저장
+`data/runtime/settings.json`에는 비민감 설정(provider 이름, 계정 라벨 등)만 두고, API 키·OAuth client secret·refresh token은 `data/runtime/secrets.json`에 별도 저장한다 (`server/services/settings.mjs`). 두 파일 모두 `.gitignore`에 포함되어야 함 — 커밋 전 `git status`로 반드시 확인.
+
+## strictPort 필수
+Vite/API 서버 모두 `strictPort: true` 또는 고정 포트로 실행한다. 포트 충돌 시 다른 포트로 슬라이드되면 `start.bat`/`stop.bat`가 엉뚱한 포트를 죽이게 되므로 조용히 넘어가지 말고 실패해야 한다.

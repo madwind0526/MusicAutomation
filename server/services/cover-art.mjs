@@ -353,11 +353,11 @@ export async function makeGraphicImage({ title, seedText, ffmpeg = "ffmpeg", spa
 export const COVER_SOURCE_LABELS = Object.freeze({ web: "웹 사진", comfy: "ComfyUI", graphic: "그래픽" });
 
 /**
- * Tries the sources in order - a free web photo, then ComfyUI, then a generated graphic - and returns
+ * Tries the sources in order - ComfyUI, then a free web photo, then a generated graphic - and returns
  * the first picture. A source that is not set up, finds nothing or fails just hands over to the next
  * one, so a song never ends up without a cover.
  */
-export async function findCoverImage({ sources, order = ["web", "comfy", "graphic"] }) {
+export async function findCoverImage({ sources, order = ["comfy", "web", "graphic"] }) {
   const notes = [];
   for (const name of order) {
     try {

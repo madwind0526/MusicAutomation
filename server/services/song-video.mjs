@@ -19,12 +19,12 @@ const DEFAULT_COMFY_URL = "http://127.0.0.1:8190";
 
 /**
  * The picture for a song, planned from what the song is about and looked up in the order the user
- * chose: a free web photo, then ComfyUI, then a generated graphic. `plan` can be passed in so the
+ * chose: ComfyUI (Krea2 first), then a free web photo, then a generated graphic. `plan` can be passed in so the
  * songs of one job (which share a lyric) are planned once but still get a picture each.
  */
 export async function makeSongCover({ title, lyrics, style, instrumental, seed, plan, llm, env = process.env, ffmpeg = "ffmpeg", fetchImpl = globalThis.fetch }) {
   const usedPlan = plan ?? (await planCover({ title, lyrics, style, instrumental }, llm));
-  const order = String(env.COVER_SOURCES ?? "web,comfy,graphic")
+  const order = String(env.COVER_SOURCES ?? "comfy,web,graphic")
     .split(",")
     .map((name) => name.trim())
     .filter((name) => COVER_SOURCE_LABELS[name]);

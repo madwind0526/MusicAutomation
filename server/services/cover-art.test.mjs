@@ -94,7 +94,7 @@ test("표지 기획은 영어 검색어만 남기고 실패하면 빈 계획을 
   assert.deepEqual(await planCover({ title: "제목" }, null), { queries: [], scene: "" });
 });
 
-test("웹 사진 → ComfyUI → 그래픽 순서로 시도하고 앞이 안 되면 넘어간다", async () => {
+test("ComfyUI → 웹 사진 → 그래픽 순서로 시도하고 앞이 안 되면 넘어간다", async () => {
   const calls = [];
   const source = (name, value) => async () => {
     calls.push(name);
@@ -102,31 +102,31 @@ test("웹 사진 → ComfyUI → 그래픽 순서로 시도하고 앞이 안 되
     return value;
   };
   const found = await findCoverImage({
-    sources: { web: source("web", null), comfy: source("comfy", new Error("꺼져 있음")), graphic: source("graphic", Buffer.from("g")) },
+    sources: { comfy: source("comfy", new Error("꺼져 있음")), web: source("web", null), graphic: source("graphic", Buffer.from("g")) },
   });
-  assert.deepEqual(calls, ["web", "comfy", "graphic"]);
+  assert.deepEqual(calls, ["comfy", "web", "graphic"]);
   assert.equal(found.source, "graphic");
   assert.equal(found.notes.length, 2);
 });
 
-test("웹 사진이 있으면 나머지는 시도하지 않는다", async () => {
+test("앞 순서에서 이미지를 얻으면 나머지는 시도하지 않는다", async () => {
   const calls = [];
   const found = await findCoverImage({
     sources: {
-      web: async () => { calls.push("web"); return Buffer.from("w"); },
       comfy: async () => { calls.push("comfy"); return Buffer.from("c"); },
+      web: async () => { calls.push("web"); return Buffer.from("w"); },
     },
   });
-  assert.equal(found.source, "web");
-  assert.deepEqual(calls, ["web"]);
+  assert.equal(found.source, "comfy");
+  assert.deepEqual(calls, ["comfy"]);
 });
 
-test("순서를 바꿔 ComfyUI를 먼저 쓸 수 있다", async () => {
+test("순서를 바꿔 웹 사진을 먼저 쓸 수 있다", async () => {
   const found = await findCoverImage({
-    order: ["comfy", "web"],
+    order: ["web", "comfy"],
     sources: { web: async () => Buffer.from("w"), comfy: async () => Buffer.from("c") },
   });
-  assert.equal(found.source, "comfy");
+  assert.equal(found.source, "web");
 });
 
 test("모든 곳에서 못 찾으면 이미지 없이 사유만 돌려준다", async () => {

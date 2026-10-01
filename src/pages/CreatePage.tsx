@@ -59,6 +59,7 @@ export function CreatePage({ settings, onJobsCreated, onOpenSettings }: CreatePa
   const [format, setFormat] = useState<OutputFormat>("mp4");
   const [outputRoot, setOutputRoot] = useState(settings.outputRoot);
   const [count, setCount] = useState(1);
+  const [uploadAfter, setUploadAfter] = useState(true);
   const [languages, setLanguages] = useState<SongLanguage[]>(["ko"]);
   const [baseStyle, setBaseStyle] = useState("");
   const [translations, setTranslations] = useState<SongTranslation[]>([]);
@@ -208,6 +209,7 @@ export function CreatePage({ settings, onJobsCreated, onOpenSettings }: CreatePa
         outputFormat: format,
         outputRoot,
         count,
+        upload: uploadAfter,
       });
       onJobsCreated(result.songs.map((song) => previewJob({ title: song.title, outputFormat: format, mode: song.language === "inst" ? "instrumental" : songMode, count, language: song.language }, song.jobId)));
       const failed = result.skipped.map((item) => `${LANGUAGE_LABELS[item.language]}: ${item.error}`).join(" / ");
@@ -312,7 +314,7 @@ export function CreatePage({ settings, onJobsCreated, onOpenSettings }: CreatePa
           <div className="setting-block"><label>출력 형식</label>{skipsUpload && <small className="field-warn">MP3/WAV는 YouTube에 올릴 수 없어 자동 업로드가 건너뛰어집니다. 업로드하려면 MP4를 선택하세요.</small>}<div className="format-picker">{(["wav", "mp3", "mp4"] as OutputFormat[]).map((item) => <button key={item} className={format === item ? "active" : ""} onClick={() => setFormat(item)}>{item.toUpperCase()}{item === "mp4" && <small>영상</small>}</button>)}</div></div>
           <div className="setting-block"><label>저장 폴더</label><div className="path-input"><input value={outputRoot} onChange={(e) => setOutputRoot(e.target.value)} placeholder="기본: 프로젝트의 output 폴더" /><button type="button" aria-label="저장 폴더 선택" onClick={chooseOutputRoot}><FolderOpen /></button></div><small>저장 위치: {`{폴더}\\YYMMDD-일련 번호.${format}`} (가사·스타일 txt 포함)</small></div>
           <div className="setting-block"><label>만들 곡 수</label><div className="number-stepper"><button onClick={() => setCount(Math.max(1, count - 1))}>−</button><input type="number" min="1" max="100" value={count} onChange={(e) => setCount(Math.min(100, Math.max(1, Number(e.target.value))))} /><button onClick={() => setCount(Math.min(100, count + 1))}>＋</button></div></div>
-          <div className="upload-summary"><div><span>YouTube 자동 업로드</span></div>{languages.filter((language) => mode === "melody" || language === "ko").map((language) => { const channel = channelFor(language); return <p key={language}>{LANGUAGE_LABELS[language]} → {channel ? channel.channelName : "채널 연결 안 됨 (업로드 안 함)"}</p>; })}<button onClick={onOpenSettings}>계정 설정</button></div>
+          <div className="upload-summary"><div><span>YouTube 자동 업로드</span>{!uploadAfter && <b>꺼짐</b>}</div>{languages.filter((language) => mode === "melody" || language === "ko").map((language) => { const channel = channelFor(language); return <p key={language}>{LANGUAGE_LABELS[language]} → {channel ? channel.channelName : "채널 연결 안 됨 (업로드 안 함)"}</p>; })}<label className="upload-hold"><input type="checkbox" checked={!uploadAfter} onChange={(event) => setUploadAfter(!event.target.checked)} /> 업로드하지 않고 만들기만 하기</label><button onClick={onOpenSettings}>계정 설정</button></div>
           <div className="setting-block">
             <label>배치 생성 <em>{languages.length}개 · 총 {trackCount * count}곡</em></label>
             <p className="setting-help">체크한 것마다 곡 수만큼 만들고, 각각 전용 YouTube 채널에 올립니다.</p>

@@ -55,6 +55,8 @@ export interface PrepareSongRequest {
 export interface QueueSongRequest {
   title: string;
   direction: string;
+  /** False = make the songs only; upload later from the job card. */
+  upload?: boolean;
   lyrics: string;
   baseStyle: string;
   mode: SongMode;

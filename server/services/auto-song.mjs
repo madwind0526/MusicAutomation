@@ -117,9 +117,11 @@ export async function queueSong(input = {}, { client, jobManager, onStep } = {})
   // the English translation exists, so the English text is filled in here as soon as it is known and is
   // read when the picture is made, minutes after the song started.
   const cover = { group: randomUUID(), title, lyrics: lyric, style: baseStyle };
+  // "Make only": the songs are generated and kept, and uploaded later from the job card if wanted.
+  const holdUpload = input.upload === false ? { noUpload: true } : {};
 
   report("song", "한국어 곡을 생성하는 중");
-  songs.push({ language: "ko", title, jobId: enqueue(jobManager, { ...shared, title, lyric, style: baseStyle, mode, meta: { language: "ko", cover } }) });
+  songs.push({ language: "ko", title, jobId: enqueue(jobManager, { ...shared, title, lyric, style: baseStyle, mode, meta: { language: "ko", cover, ...holdUpload } }) });
 
   if (mode === "melody") {
     for (const language of languages) {
@@ -154,7 +156,7 @@ export async function queueSong(input = {}, { client, jobManager, onStep } = {})
           // The vocal-free track is an instrumental job even though the song it came from has vocals;
           // the job's mode also decides that its upload description carries no lyrics.
           mode: language === "inst" ? "instrumental" : mode,
-          meta: { language, cover },
+          meta: { language, cover, ...holdUpload },
         }),
       });
     }

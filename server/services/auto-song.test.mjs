@@ -397,6 +397,22 @@ test("네 개를 모두 체크하면 한 번 준비한 가사·스타일에서 �
   assert.deepEqual(uploads, ["ko", "ko", "en", "en", "ja", "ja", "inst", "inst"]);
 });
 
+// ---------- make only, no upload ----------
+
+test("업로드하지 않기를 고르면 모든 곡 작업에 업로드 보류 표시가 붙는다", async () => {
+  const jobManager = stubJobManager();
+  await queueSong({ ...QUEUE, direction: "창가", languages: ["ko", "inst"], upload: false }, { client: scriptedClient(), jobManager });
+
+  assert.equal(jobManager.enqueued.length, 2);
+  assert.ok(jobManager.enqueued.every((job) => job.request.meta.noUpload === true));
+});
+
+test("기본은 업로드하는 것이라 표시가 붙지 않는다", async () => {
+  const jobManager = stubJobManager();
+  await queueSong({ ...QUEUE, direction: "창가", languages: ["ko", "inst"] }, { client: scriptedClient(), jobManager });
+  assert.ok(jobManager.enqueued.every((job) => job.request.meta.noUpload === undefined));
+});
+
 // ---------- one album picture for the whole set ----------
 
 test("한 세트의 곡들은 같은 그림 묶음을 가리키고 영어 가사가 장면의 재료가 된다", async () => {

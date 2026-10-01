@@ -515,8 +515,13 @@ function SongDialog({ song, version, onClose, onCoverChanged, onUpdated, onRegen
     }
   }
 
+  // Focus only on open: the queue poll re-renders the page every few seconds, and re-running this
+  // with the key listener would pull focus back to the close button while a title is being typed.
   useEffect(() => {
     closeRef.current?.focus();
+  }, []);
+
+  useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") requestClose();
     };

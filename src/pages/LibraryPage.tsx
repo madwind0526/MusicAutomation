@@ -269,6 +269,19 @@ function CoverImage({ song, busy }: { song: LibrarySong; busy: boolean }) {
   />;
 }
 
+/** The album picture shown above the lyric and style in the song dialog; hidden if it cannot be read. */
+function DialogCover({ song, version }: { song: LibrarySong; version: number | string }) {
+  const [failed, setFailed] = useState(false);
+  useEffect(() => setFailed(false), [song.id, song.modifiedAt, version]);
+  if (failed) return null;
+  return <img
+    className="song-dialog-cover"
+    src={`/api/library/thumb/${encodeURIComponent(song.id)}?v=${encodeURIComponent(`${song.modifiedAt ?? ""}-${version}`)}`}
+    alt={`${song.title} 앨범 사진`}
+    onError={() => setFailed(true)}
+  />;
+}
+
 function excerpt(text: string) {
   const line = String(text ?? "")
     .split("\n")
@@ -566,6 +579,7 @@ function SongDialog({ song, version, onClose, onCoverChanged, onUpdated, onRegen
       </header>
       <AudioBar key={version} src={`${song.audioUrl}?v=${version}`} title={song.title} />
       <div className="song-dialog-body">
+        {song.format === "mp4" && <DialogCover song={song} version={version} />}
         <section>
           <h3>가사 {instrumental && <em className="edit-note">연주곡은 가사를 쓰지 않습니다</em>}</h3>
           <textarea

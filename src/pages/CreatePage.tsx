@@ -65,10 +65,10 @@ export function CreatePage({ settings, onJobsCreated, onOpenSettings }: CreatePa
   // Checked: lyrics, style and translations are prepared by the start button (a topic is picked when the box is empty).
   const [random, setRandom] = useState(true);
   // Which of the Settings list the instrumental track uses; falls back to the first (the default) if it was removed.
-  const [instLoraName, setInstLoraName] = useState("");
+  const [instLoraName, setInstLoraName] = useState(() => readLastInstrumentalLora().name);
   const instLoraChoice = settings.instrumentalLoras.includes(instLoraName) ? instLoraName : settings.instrumentalLoras[0] ?? "";
   // Kept as typed so "0." can be entered; it is only read as a number when the songs are queued.
-  const [instLoraStrength, setInstLoraStrength] = useState("1");
+  const [instLoraStrength, setInstLoraStrength] = useState(() => readLastInstrumentalLora().strength);
   const instLoraStrengthValue = Number(instLoraStrength);
   const instLoraStrengthValid = instLoraStrength.trim() !== "" && Number.isFinite(instLoraStrengthValue) && instLoraStrengthValue >= 0 && instLoraStrengthValue <= 2;
   const usesInstrumental = mode === "instrumental" || languages.includes("inst");
@@ -224,6 +224,8 @@ export function CreatePage({ settings, onJobsCreated, onOpenSettings }: CreatePa
         count,
         upload: uploadAfter,
       });
+      // Remembered only once the songs are really queued, so it is the value that was last used.
+      if (usesInstrumental && instLoraChoice) rememberInstrumentalLora(instLoraChoice, instLoraStrength);
       onJobsCreated(result.songs.map((song) => previewJob({ title: song.title, outputFormat: format, mode: song.language === "inst" ? "instrumental" : songMode, count, language: song.language }, song.jobId)));
       const failed = result.skipped.map((item) => `${LANGUAGE_LABELS[item.language]}: ${item.error}`).join(" / ");
       setMessage(`${result.songs.length}개 트랙을 생성 큐에 넣었습니다.${failed ? ` 실패: ${failed}` : ""}`);
@@ -371,6 +373,31 @@ export function CreatePage({ settings, onJobsCreated, onOpenSettings }: CreatePa
       </aside>
     </div>
   );
+}
+
+// The instrumental LoRA and strength used last time. Browser storage can be missing or blocked, so every
+// access is guarded and the form simply starts from the defaults without it.
+const LAST_INSTRUMENTAL_LORA_KEY = "music-automation:last-instrumental-lora";
+
+function readLastInstrumentalLora(): { name: string; strength: string } {
+  try {
+    const saved = JSON.parse(window.localStorage.getItem(LAST_INSTRUMENTAL_LORA_KEY) ?? "null");
+    const strength = Number(saved?.strength);
+    return {
+      name: typeof saved?.name === "string" ? saved.name : "",
+      strength: Number.isFinite(strength) && strength >= 0 && strength <= 2 ? String(strength) : "1",
+    };
+  } catch {
+    return { name: "", strength: "1" };
+  }
+}
+
+function rememberInstrumentalLora(name: string, strength: string) {
+  try {
+    window.localStorage.setItem(LAST_INSTRUMENTAL_LORA_KEY, JSON.stringify({ name, strength: Number(strength) }));
+  } catch {
+    // Not being able to remember is harmless.
+  }
 }
 
 /** Picks the LoRA of the instrumental track from the names kept in Settings, and the strength to apply it with. */

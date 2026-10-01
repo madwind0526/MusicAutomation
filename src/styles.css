@@ -2709,3 +2709,19 @@ input[type="range"]::-webkit-slider-thumb {
 .field-head small {
   text-align: right;
 }
+
+/* Plain text inputs inside dialogs have no base look of their own (only .form-field inputs do), so
+   they came out as the browser's white box with light text. */
+.title-edit input,
+.file-navigator-pathbar input {
+  border: 1px solid #3b3547;
+  border-radius: var(--radius);
+  background: #1e1b25;
+  color: var(--text);
+}
+
+.title-edit input:focus,
+.file-navigator-pathbar input:focus {
+  outline: none;
+  border-color: #7654a8;
+}

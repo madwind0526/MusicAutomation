@@ -1,4 +1,4 @@
-# Patterns
+﻿# Patterns
 
 ## LLM 제공자 fallback 체인
 `server/services/llm.mjs` — 설정에서 고른 제공자를 체인 맨 앞에 놓고, 나머지는 Claude CLI → OpenCode CLI → Ollama 순으로 시도한다. 각 제공자는 endpoint/model이 비어 있으면 체인에서 자동 제외되고, 이미 체인에 있는 제공자는 중복 추가하지 않는다. 실패 시 전환 사유를 콜백으로 알리고, 전부 실패하면 각 제공자의 실패 사유를 모아 함께 보고한다.
@@ -35,3 +35,9 @@ SongYUE2의 자동 표지는 프롬프트에 "음악 스타일 단어와 가수 
 
 ## 연주곡 스타일에는 보컬이라는 단어를 아예 쓰지 않는다
 "Vocals are absent", "no singing" 같은 부정 표현도 SongYUE2가 보컬을 만들어 낸다(단어 자체에 반응). 연주곡은 3절(Style / Tempo / Mood) 전용 프롬프트를 쓰고 vocal/voice/singer/singing/choir/humming/male/female/duet 등이 나오면 거절하고 다시 만든다. 방향 문구에 가수 표현이 있어도 무시하게 한다.
+
+## 준비와 생성을 한 번에: 폼 스냅샷을 넘긴다
+`src/pages/CreatePage.tsx` — 랜덤 모드는 주제 조합 → 가사·스타일 준비 → 생성·업로드까지 한 번에 처리한다. 준비 직후 `setLyrics(...)` 등을 호출해도 React는 아직 state를 갱신하지 않았으므로 곧바로 `submit()`을 부르면 **이전 값(빈 값)** 이 전송된다. 그래서 `SongForm` 스냅샷을 만들어 `runSubmit(form)`에 직접 넘기고, `setXxx`는 화면에 남겨 보여 줄 때만 쓴다. 수동 제출은 `runSubmit(currentForm())`. 이 문제는 "state에 먼저 넣고 제출"하는 방식으로는 우아하게 해결되지 않으므로, 서버 왕복이 발생하는 클릭 흐름은 항상 명시적 스냅샷을 받는 형태로 작성한다.
+
+## OAuth 토큰은 Google에서 고른 채널에 묶인다
+브랜드 계체를 다루려면 `channels.list`의 `mine=true`로 채널을 열거하려는 시도가误区다. 이 파라미터는 인증 신원의 기본 채널 하나만 주며 브랜드 계체는 포함하지 않는다(공식에 `brandAccount` 옵션이 없다). 채널별 토큰을 얻으려면 Google 계정 선택 화면에서 그 채널로 전환한 뒤 승인해야 하고, 앱은 채널마다 "계정 추가"를 한 번씩 받아 저장하면 된다. 같은 방식으로 여러 채널을 다룰 앱이라면 OAuth 흐름을 설계할 때 이 전제를 먼저 확인할 것.

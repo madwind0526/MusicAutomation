@@ -1,4 +1,4 @@
-# Troubleshooting
+﻿# Troubleshooting
 
 ## 다크 테마 다이얼로그에서 `<audio controls>`가 흰 판으로 보임 (Edge)
 - **환경:** Windows, Microsoft Edge, 다크 테마 모달(`LibraryPage.tsx`의 곡 재생 다이얼로그).
@@ -21,3 +21,24 @@
 
 ## 탐색기에 슬래시 경로를 넘기면 엉뚱한 폴더가 열림 (Windows)
 - **증상:** `explorer.exe C:/a/b`가 문서 폴더를 연다. **해결:** `path.resolve()`로 네이티브(백슬래시) 경로로 바꿔서 넘긴다.
+
+## YouTube 연결 중 `403 insufficient authentication scopes` (2026-10-02 수정)
+- **환경:** YouTube Data API v3, 계정 연결 시 `channels.list?part=snippet&mine=true` 호출.
+- **원인:** `youtube.upload`만 요청한 토큰은 `mine=true`를 처리하지 못한다. 업로드 스코프는 채널 메타데이터를 읽을 권한이 없다.
+- **해결:** `youtube.readonly`를 추가 (`server/services/youtube-oauth.mjs`의 `REQUESTED_SCOPES`). 정확히 두 개만 요청한다.
+
+## OAuth 동의 화면이 `invalid_scope`로 거절됨 (`youtube.channel`)
+- **증상:** `400 invalid_scope. Some requested scopes were invalid. valid=[...upload, ...readonly], invalid=[.../auth/youtube.channel]`
+- **원인:** `https://www.googleapis.com/auth/youtube.channel` 같은 스코프는 **존재하지 않는다.** 실제로는 `youtube`, `youtube.readonly`, `youtube.upload`, `youtube.force-ssl`, `youtubepartner`, `ytanalytics.readonly` 뿐이다.
+- **교훈:** YouTube 스코프 이름을 기억으로 지어내지 말고, Google이 알려주는 `valid=[...]` 목록을 그대로 신뢰할 것. 스코프를 늘릴 때는 공식 목록을 먼저 확인한다.
+
+## 계정 연결 시 "접근할 수 있는 YouTube 채널이 없습니다"
+- **원인:** `channels.list`의 `mine=true`는 **인증된 신원의 기본 채널 1개만** 돌려주며 브랜드 계체를 열거하지 않는다. `brandAccount=true` 같은 옵션이 없다. 브랜드 계정만 가진 Google 계정은 빈 목록이 온다. (`managedByMe`는 YouTube Content Owner용이라관关)
+- **해결:** Google 로그인 화면에서 **업로드할 채널을 먼저 선택한 뒤** 승인하도록 안내한다. 선택한 채널이 토큰에 묶이므로, 채널마다 "계정 추가"를 한 번씩 눌러 각각 연결한다. 채널 ID를 알고 있다면 `channels.list?part=snippet&id=UC...`로 직접 조회할 수 있다.
+- **함정:** 그래서 OAuth 후 "채널 선택 UI"를 띄우는 설계는 불가능하다. `mine=true`는 최대 1개만 준다.
+
+## 체크박스가 화면 크기만큼 커짐
+- **원인:** `styles.css`에 **같은 선택자가 두 번** 정의돼 있었다. `.account-check`(18px 체크박스)와, 실은 삭제된 빈 상태 스타일(`.account-empty` 본문: `padding: 34px 24px` + dashed border)이 `.account-check`로 잘못 붙어 있던 것. 뒤쪽 규칙이 이겨서 체크박스가 컨테이너로 부풀었다.
+- **동반 증상:** 같은 파일에 죽은 `.account-card` 규칙이 남겨져 있었는데 실제 마크업은 `.account-row`였다. 그_rule이 없어 행이 세로로 쌓였다.
+- **해결/규칙:** 컨트롤 크기나 배치가 이상하면 **먼저 `styles.css`에서 그 클래스 이름이 몇 번 정의되는지 센다** (2번 이상이면 뒤쪽이 앞쪽을 덮어쓰는 중). 마크업에서 안 쓰는 클래스는 삭제해서 이 함정을 없앤다. CSS를 고칠 때 `delete-button`처럼 다른 페이지가 쓰는 클래스 규칙을 지우지 않도록 사용처를 먼저 확인할 것.
+

@@ -1,6 +1,6 @@
 ﻿import { createServer } from "node:http";
 import { spawn } from "node:child_process";
-import { mkdtemp, rename, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rename, rm } from "node:fs/promises";
 import os from "node:os";
 import { randomUUID } from "node:crypto";
 import { createReadStream } from "node:fs";
@@ -279,6 +279,38 @@ async function handleLibraryAudio(id, response) {
 }
 
 /** Deletes a song together with its lyric and style sidecars. */
+const THUMB_DIR = path.join(ROOT, "data", "runtime", "covers");
+const thumbJobs = new Map();
+
+// One frame of the video, shrunk to card size and kept on disk. It is rebuilt when the video file is
+// newer, so a swapped album picture shows up without any bookkeeping.
+function makeThumbnail(videoPath, target) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(ffmpegPath, ["-v", "error", "-y", "-ss", "1", "-i", videoPath, "-frames:v", "1", "-vf", "scale=480:-2", "-q:v", "4", target], { windowsHide: true });
+    child.once("error", reject);
+    child.once("close", (code) => (code === 0 ? resolve() : reject(new Error(`ffmpeg 썸네일 실패 (${code})`))));
+  });
+}
+
+async function handleLibraryThumb(id, response) {
+  if (!canComposeVideo) throw new SongYueError("ffmpeg를 찾을 수 없습니다.", { code: "FFMPEG_MISSING", status: 404 });
+  const settings = await settingsService.load();
+  const { songs } = await readLibrary({ outputRoot: await outputRootFor(settings) });
+  const song = songs.find((item) => item.id === id);
+  if (!song || song.format !== "mp4") throw new SongYueError("표지를 찾을 수 없습니다.", { code: "THUMB_NOT_FOUND", status: 404 });
+
+  await mkdir(THUMB_DIR, { recursive: true });
+  const target = path.join(THUMB_DIR, `${song.stem}.jpg`);
+  const [source, cached] = await Promise.all([stat(song.path), stat(target).catch(() => null)]);
+  if (!cached || cached.mtimeMs < source.mtimeMs) {
+    if (!thumbJobs.has(song.stem)) thumbJobs.set(song.stem, makeThumbnail(song.path, target).finally(() => thumbJobs.delete(song.stem)));
+    await thumbJobs.get(song.stem);
+  }
+  const body = await readFile(target);
+  response.writeHead(200, { "content-type": "image/jpeg", "content-length": body.length, "cache-control": "no-cache" });
+  response.end(body);
+}
+
 let coverBusy = false;
 
 // Swaps the album picture of an existing mp4 song: the audio is copied out untouched, a new picture
@@ -622,6 +654,8 @@ const server = createServer(async (request, response) => {
     if (pathname === "/api/library" && method === "GET") return await handleLibrary(response);
     const libraryAudio = /^\/api\/library\/audio\/(.+)$/.exec(pathname);
     if (libraryAudio && method === "GET") return await handleLibraryAudio(decodeURIComponent(libraryAudio[1]), response);
+    const libraryThumb = /^\/api\/library\/thumb\/(.+)$/.exec(pathname);
+    if (libraryThumb && method === "GET") return await handleLibraryThumb(decodeURIComponent(libraryThumb[1]), response);
     const libraryCover = /^\/api\/library\/([^/]+)\/cover$/.exec(pathname);
     if (libraryCover && method === "POST") return await handleLibraryCover(decodeURIComponent(libraryCover[1]), response);
     const librarySong = /^\/api\/library\/([^/]+)$/.exec(pathname);

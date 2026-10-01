@@ -82,8 +82,9 @@ export function LibraryPage({ focusStem = "", onFocusHandled }: { focusStem?: st
     }
     setCoverProgress("");
     setCoverVersion((value) => value + 1);
+    void load();
     setNotice(`앨범 사진 교체 완료: ${videos.length - failed.length}/${videos.length}곡${failed.length ? ` (실패: ${failed.join(" / ")})` : ""}`);
-  }, [songs]);
+  }, [songs, load]);
 
   const term = query.trim().toLowerCase();
   const visible = songs.filter((song) => {
@@ -129,7 +130,12 @@ export function LibraryPage({ focusStem = "", onFocusHandled }: { focusStem?: st
           }
         }}
       >
-        <div className="song-card-cover"><FileAudio /><span>{song.format.toUpperCase()}</span></div>
+        <div className="song-card-cover">
+          {song.format === "mp4"
+            ? <CoverImage song={song} />
+            : <FileAudio />}
+          <span>{song.format.toUpperCase()}</span>
+        </div>
         <button
           type="button"
           className="song-card-delete delete-button"
@@ -144,7 +150,7 @@ export function LibraryPage({ focusStem = "", onFocusHandled }: { focusStem?: st
         <div className="song-card-body">
           <h3>{song.title}</h3>
           <p className="song-card-file">{song.fileName}</p>
-          <p className="song-card-excerpt">{excerpt(song.lyrics) || "가사 파일이 없습니다."}</p>
+          <p className="song-card-excerpt">{excerpt(song.lyrics) || (song.lyrics ? "연주곡 · 가사 없음" : "가사 파일이 없습니다.")}</p>
         </div>
         <div className="song-card-foot"><span>{song.dateStamp}</span><span>#{song.serial}</span></div>
       </div>)}
@@ -153,8 +159,22 @@ export function LibraryPage({ focusStem = "", onFocusHandled }: { focusStem?: st
     {visible.length === 0 && !loading && songs.length > 0 && <p className="library-status">검색 결과가 없습니다.</p>}
 
     {pendingDelete && <DeleteDialog song={pendingDelete} onCancel={() => setPendingDelete(null)} onConfirm={() => void remove(pendingDelete)} />}
-    {selected && <SongDialog song={selected} version={coverVersion} onClose={() => setSelected(null)} onCoverChanged={() => setCoverVersion((value) => value + 1)} />}
+    {selected && <SongDialog song={selected} version={coverVersion} onClose={() => setSelected(null)} onCoverChanged={() => { setCoverVersion((value) => value + 1); void load(); }} />}
   </section>;
+}
+
+/** The album picture of a video song; falls back to the music icon if it cannot be read. */
+function CoverImage({ song }: { song: LibrarySong }) {
+  const [failed, setFailed] = useState(false);
+  useEffect(() => setFailed(false), [song.id, song.modifiedAt]);
+  if (failed) return <FileAudio />;
+  return <img
+    className="song-card-image"
+    src={`/api/library/thumb/${encodeURIComponent(song.id)}?v=${encodeURIComponent(song.modifiedAt ?? "")}`}
+    alt=""
+    loading="lazy"
+    onError={() => setFailed(true)}
+  />;
 }
 
 function excerpt(text: string) {

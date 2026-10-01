@@ -30,8 +30,28 @@ Answer with one JSON object only, no commentary and no code fence.
 
 Rules:
 - "queries": 3 stock photo search queries in English, each 2 to 4 words, about concrete things a camera can photograph (place, weather, light, an object) that fit the imagery of the song.
-- "scene": one English sentence describing a wordless painterly picture of the same imagery. No text, letters or signs in it.
-- Never use the singer, the language of the song or the music genre as the subject. Different songs must get different pictures.`;
+- "scene": one English sentence describing a painterly picture of the same imagery. Leave out signs, shop fronts with writing, posters, billboards, screens, books and any other object whose point is its writing, so the picture has no lettering. Choose nature, light, weather, rooms and silhouettes instead.
+- Never use the singer, the language of the song or the music genre as the subject. Different songs must get different pictures.
+- Write "queries" and "scene" in English only, never in Korean or Japanese.`;
+
+// Subjects that make an image model write on things: it draws a shop front or a sign and fills it with
+// Hangul-like or Japanese-like glyphs whatever the prompt says about languages. They are swapped for a
+// neutral lit building or dropped, so the picture has nothing to write on.
+const TEXT_PRONE_PLACES = /\b(?:convenience stores?|corner stores?|storefronts?|shop ?fronts?|shops?|stores?|supermarkets?|cafes?|coffee shops?|restaurants?|diners?|bars?|pubs?|kiosks?|markets?)\b/gi;
+const WRITTEN_THING =
+  "(?:(?:neon|shop|street|road|traffic|menu|bus|name)\\s+)?(?:signs?|signboards?|signposts?|billboards?|posters?|banners?|menus?|marquees?|placards?|labels?|screens?|newspapers?|books?|letters?|notes?|timetables?|schedules?|boards?)";
+// The whole phrase goes - its connector, article and up to two adjectives - so no dangling "and a" is left.
+const WRITTEN_PHRASE = new RegExp(`(?:\\b(?:with|and|plus|including|beside|near)\\s+)?(?:\\b(?:an?|the|some)\\s+)?(?:\\b[A-Za-z-]+\\s+){0,2}?\\b${WRITTEN_THING}\\b`, "gi");
+
+export function stripTextProneSubjects(scene) {
+  return String(scene ?? "")
+    .replace(WRITTEN_PHRASE, "")
+    .replace(TEXT_PRONE_PLACES, "softly lit building")
+    .replace(/\s+([,.])/g, "$1")
+    .replace(/([,.])\s*(?:[,.]\s*)+/g, "$1 ")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+}
 
 /**
  * The title and lyrics say what the song is about, so the picture is planned from them. The model
@@ -56,7 +76,11 @@ JSON shape: {"queries":["query one","query two","query three"],"scene":"one sent
       .map((query) => asciiOnly(query))
       .filter((query) => query.length >= 3)
       .slice(0, 4);
-    return { queries, scene: asciiOnly(parsed.scene) };
+    let scene = stripTextProneSubjects(asciiOnly(parsed.scene));
+    // A scene that came back in another script or empty (asciiOnly leaves just punctuation) is rebuilt
+    // from the search ideas, which are always English.
+    if ((scene.match(/[A-Za-z]/g) ?? []).length < 12) scene = queries.length ? `${queries.slice(0, 2).join(", ")}.` : "";
+    return { queries, scene };
   } catch {
     return fallback;
   }
@@ -213,7 +237,12 @@ export const COMFY_AUTO_ORDER = Object.freeze(["krea2", "flux2", "qwen", "zimage
 export function buildComfyPrompt(scene, style) {
   const styleWords = asciiOnly(style).replace(/\b(?:male|female)\b|\bvocals?\b|\bsingers?\b|\bduet\b/gi, " ").replace(/\s{2,}/g, " ").trim().slice(0, 160);
   return [
-    "Wordless purely visual album cover artwork, cinematic painterly illustration, rich atmosphere, balanced wide composition, a scene without any signs, captions, letters, numbers or handwriting.",
+    // Whatever language the song is in, the picture must not carry Hangul or Japanese: the image models
+    // draw them as garbled shapes. Krea2 runs without a negative prompt (cfg 1), and telling it to write
+    // "English only" was not obeyed - signs still came out as Hangul-like glyphs - so the scene is kept
+    // free of lettering first, and English is only the fallback for text that cannot be avoided.
+    "Album cover artwork, cinematic painterly illustration, rich atmosphere, balanced wide composition, with no title, caption or watermark text laid over the picture.",
+    "The scene shows no visible lettering at all: no signs with writing, posters, labels, banners, screens or documents. If some text is unavoidable it must read in English only, using Latin letters, never Korean Hangul, Japanese or any other non-English characters.",
     scene ? `Scene: ${scene}` : "",
     styleWords ? `Mood of the music: ${styleWords}.` : "",
   ].filter(Boolean).join(" ");

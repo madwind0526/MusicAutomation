@@ -195,7 +195,7 @@ export class SongYueJobManager {
       try {
         for (const result of pending) {
           try {
-            result.upload = (await this.uploadSong(result, job, result.sequence - 1)) ?? null;
+            result.upload = (await this.uploadSong(result, job, result.sequence - 1, { manual: true })) ?? null;
           } catch (error) {
             result.upload = { accountId: null, accountLabel: null, videoId: null, url: null, error: toPublicError(error).error };
           }

@@ -26,3 +26,12 @@
 
 ## 곡마다 다른 앨범 사진 (표지 → 영상 합성)
 SongYUE2의 자동 표지는 프롬프트에 "음악 스타일 단어와 가수 성별"만 넣어서 늘 비슷한 그림(듀엣이 악기 든 장면)이 나온다. 그래서 mp4는 SongYUE2에 wav로만 만들게 하고(`job-manager`의 `composeVideo` 훅) MusicAutomation이 표지를 만들어 ffmpeg로 합성한다(`server/services/cover-art.mjs`, `song-video.mjs`, `video-compose.mjs`). 표지는 LLM이 가사에서 뽑은 영어 검색어/장면으로 정한다(`planCover`). 순서는 `COVER_SOURCES`(기본 comfy,web,graphic): ComfyUI(Krea2) → Pixabay 무료 사진 → ffmpeg 그래픽. 웹 사진을 먼저 했더니 가사와 어긋나는 사진이 섞여 Krea2를 앞으로 옮겼다. 아무 웹 이미지는 저작권 클레임 위험이라 라이선스가 명확한 Pixabay만 쓴다. ComfyUI는 모델 프로필(krea2 / flux2 / qwen / zimage, 자동은 앞에서부터 설치된 것)이고 워크플로는 ComfyUI 공식 템플릿의 노드·값을 API 형식으로 옮긴 것. 기존 곡은 `POST /api/library/:id/cover`로 사진만 교체(오디오는 그대로 복사). 
+
+## 곡 번호는 날짜별로 1부터, 절대 겹치지 않게
+파일 이름은 YYMMDD-{번호}이고 번호는 날짜마다 1부터 다시 시작한다(`nextSerialFromNames(names, dateStamp)`). 번호 계산에는 영상뿐 아니라 가사·스타일 txt와 보관 폴더(`youtube.moveFolder`)의 파일도 센다. 영상만 세면 업로드 후 G:로 이동한 곡의 번호가 비어 보여 다음 곡이 같은 번호를 받고 txt가 서로 덮어써진다(실제로 4곡이 모두 17번이 된 적 있음). 그날의 최고 번호는 `data/runtime/serial.json`({date,last})에도 기억한다.
+
+## 곡 세트는 앨범 그림 하나를 공유
+한 배치의 한국어/영어/일본어/연주곡은 같은 그림을 쓴다(`meta.cover` 객체를 모든 job이 같은 참조로 공유, 회차별로 한 장). 장면은 영어 가사로 정한다 - 한국어 곡이 먼저 큐에 들어가므로 영어 번역이 생기는 대로 같은 객체에 채운다. 로직은 `createVideoComposer`(song-video.mjs). 간판이 따라오는 소재(편의점, 가게, 간판, 포스터)는 이미지 모델이 한글/일본어 비슷한 글자를 그리므로 장면에서 걸러낸다(`stripTextProneSubjects`). Krea2는 cfg 1이라 부정 프롬프트가 없어서 "영어로만 쓰라"는 지시만으로는 막히지 않았다.
+
+## 연주곡 스타일에는 보컬이라는 단어를 아예 쓰지 않는다
+"Vocals are absent", "no singing" 같은 부정 표현도 SongYUE2가 보컬을 만들어 낸다(단어 자체에 반응). 연주곡은 3절(Style / Tempo / Mood) 전용 프롬프트를 쓰고 vocal/voice/singer/singing/choir/humming/male/female/duet 등이 나오면 거절하고 다시 만든다. 방향 문구에 가수 표현이 있어도 무시하게 한다.

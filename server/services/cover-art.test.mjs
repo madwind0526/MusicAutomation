@@ -12,6 +12,7 @@ import {
   imageExtension,
   pickPhoto,
   planCover,
+  stripTextProneSubjects,
   wrapTitle,
 } from "./cover-art.mjs";
 
@@ -75,6 +76,15 @@ test("모델별 워크플로는 공식 템플릿의 스텝과 노드를 쓴다",
 test("ComfyUI가 꺼져 있으면 null로 넘어간다", async () => {
   const result = await generateComfyImage({ endpoint: "http://127.0.0.1:1", prompt: "p", seed: 1, fetchImpl: async () => { throw new Error("refused"); } });
   assert.equal(result, null);
+});
+
+test("그림에는 글씨를 넣지 않게 하고 꼭 필요하면 영어로만 쓰게 한다", () => {
+  const prompt = buildComfyPrompt("A quiet street at night.", "indie folk ballad");
+  assert.match(prompt, /no visible lettering at all/);
+  assert.match(prompt, /read in English only/);
+  assert.match(prompt, /never Korean Hangul, Japanese/);
+  assert.match(prompt, /no title, caption or watermark text/);
+  assert.equal(/[가-힣぀-ヿ]/.test(prompt), false, "the prompt itself never carries Korean or Japanese");
 });
 
 test("이미지 프롬프트에는 장면과 분위기만 들어가고 가수 표현은 뺀다", () => {
@@ -148,4 +158,27 @@ test("긴 제목은 줄을 나눈다", () => {
 test("이미지 형식은 파일 앞머리로 알아본다", () => {
   assert.equal(imageExtension(Buffer.from([0x89, 0x50, 0x4e, 0x47, 1])), ".png");
   assert.equal(imageExtension(Buffer.from([0xff, 0xd8, 0xff, 0xe0])), ".jpg");
+});
+
+test("간판이 따라오는 소재는 장면에서 걸러 낸다", () => {
+  assert.equal(
+    stripTextProneSubjects("A lonely convenience store at night with a glowing shop sign and a poster, wet street."),
+    "A lonely softly lit building at night, wet street.",
+  );
+  assert.equal(stripTextProneSubjects("A figure under a street lamp beside a bus stop sign, wet road."), "A figure under a street lamp, wet road.");
+  assert.equal(/store|sign|poster|menu/i.test(stripTextProneSubjects("A cafe window with a menu board and a sign.")), false);
+  assert.equal(stripTextProneSubjects("Rain on an empty bus stop bench."), "Rain on an empty bus stop bench.");
+});
+
+test("계획의 장면에서도 글씨가 따라오는 소재를 뺀다", async () => {
+  const client = { complete: async () => '{"queries":["wet street night","warm window light","lonely figure"],"scene":"A convenience store with a neon sign on a wet street at 2 AM."}' };
+  const plan = await planCover({ title: "제목", lyrics: "가사", style: "ballad" }, client);
+  assert.equal(/store|sign/i.test(plan.scene), false);
+  assert.match(plan.scene, /wet street/);
+});
+
+test("장면이 비거나 영어가 아니면 검색어로 장면을 만든다", async () => {
+  const client = { complete: async () => '{"queries":["rainy window night","empty street lamp","quiet harbor"],"scene":"새벽 거리의 편의점"}' };
+  const plan = await planCover({ title: "제목", lyrics: "가사", style: "ballad" }, client);
+  assert.equal(plan.scene, "rainy window night, empty street lamp.");
 });

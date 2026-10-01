@@ -46,6 +46,10 @@ export const api = {
     }),
   llmStatus: () => request<LlmStatus>("/llm/status"),
   getLibrary: () => request<Library>("/library"),
+  updateSong: (id: string, patch: { title?: string; lyrics?: string; style?: string }) =>
+    request<{ id: string; title: string; lyrics: string; style: string }>(`/library/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(patch) }),
+  regenerateSong: (id: string) =>
+    request<{ job: GenerationJob }>(`/library/${encodeURIComponent(id)}/regenerate`, { method: "POST" }),
   recoverCover: (id: string) =>
     request<{ id: string; source: "web" | "comfy" | "graphic" }>(`/library/${encodeURIComponent(id)}/cover`, { method: "POST" }),
   deleteSong: (id: string) =>

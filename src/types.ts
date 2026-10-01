@@ -178,10 +178,15 @@ export interface LibrarySong {
   modifiedAt: string | null;
   size: number | null;
   audioUrl: string;
+  /** True when the song has been moved to the archive folder after uploading. */
+  archived: boolean;
+  /** The folder the song's files are in. */
+  root: string;
 }
 
 export interface Library {
   outputRoot: string;
+  archiveRoot: string;
   songs: LibrarySong[];
 }
 

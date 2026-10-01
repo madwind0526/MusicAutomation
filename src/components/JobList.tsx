@@ -54,8 +54,8 @@ function JobCard({ job, index, connectedRoles = [], onCancel, onRetry, onUpload,
   // YouTube takes video only, and mp4 is the only video this app renders.
   const isVideo = job.format === "mp4";
   const canUpload = finished && isVideo && notUploaded.length > 0 && job.language !== null && connectedRoles.includes(job.language);
-  // A song whose video was moved or deleted after uploading is no longer in the library.
-  const firstStem = job.songs.find((song) => song.stem && song.localState === "kept")?.stem;
+  // A deleted song is gone from the library; a moved one is still listed there, marked as archived.
+  const firstStem = job.songs.find((song) => song.stem && song.localState !== "deleted")?.stem;
   const uploadFailed = job.songs.some((song) => song.uploadError);
 
   return (

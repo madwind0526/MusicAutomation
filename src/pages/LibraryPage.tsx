@@ -1,15 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { FileAudio, FolderOpen, ImagePlus, LoaderCircle, Pause, Play, RefreshCw, Search, SlidersHorizontal, Trash2, X } from "lucide-react";
+import { Check, FileAudio, FolderOpen, ImagePlus, LoaderCircle, Music4, Pause, Pencil, Play, RefreshCw, Search, SlidersHorizontal, Trash2, X } from "lucide-react";
 import { api } from "../api";
-import type { LibrarySong } from "../types";
+import type { GenerationJob, LibrarySong } from "../types";
 
 /**
  * The library reads the output folder rather than the job list, so it shows songs that were
  * generated in an earlier session and pairs each one with its -lyric.txt / -style.txt sidecars.
  */
-export function LibraryPage({ focusStem = "", onFocusHandled }: { focusStem?: string; onFocusHandled?: () => void }) {
+export function LibraryPage({ focusStem = "", onFocusHandled, onJobsCreated }: { focusStem?: string; onFocusHandled?: () => void; onJobsCreated?: (jobs: GenerationJob[]) => void }) {
   const [songs, setSongs] = useState<LibrarySong[]>([]);
   const [outputRoot, setOutputRoot] = useState("");
+  const [archiveRoot, setArchiveRoot] = useState("");
   const [query, setQuery] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -27,6 +28,7 @@ export function LibraryPage({ focusStem = "", onFocusHandled }: { focusStem?: st
       const library = await api.getLibrary();
       setSongs(library.songs);
       setOutputRoot(library.outputRoot);
+      setArchiveRoot(library.archiveRoot ?? "");
       setError("");
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "보관함을 불러오지 못했습니다.");
@@ -125,7 +127,11 @@ export function LibraryPage({ focusStem = "", onFocusHandled }: { focusStem?: st
       </div>
     </div>
 
-    <p className="library-root"><FolderOpen size={14} /> {outputRoot || "보관함 폴더를 확인하는 중입니다..."} <b>{songs.length}곡</b></p>
+    <p className="library-root">
+      <FolderOpen size={14} /> {outputRoot || "보관함 폴더를 확인하는 중입니다..."}
+      {archiveRoot && <span className="library-archive-root"><i /> 보관 폴더 {archiveRoot}</span>}
+      <b>{songs.length}곡{songs.some((song) => song.archived) ? ` (보관 ${songs.filter((song) => song.archived).length})` : ""}</b>
+    </p>
 
     {error && <p className="form-message">{error}</p>}
     {notice && <p className="form-message form-message-ok">{notice}</p>}
@@ -136,7 +142,7 @@ export function LibraryPage({ focusStem = "", onFocusHandled }: { focusStem?: st
     <div className="library-grid">
       {visible.map((song) => <div
         key={song.id}
-        className="song-card"
+        className={`song-card${song.archived ? " archived" : ""}`}
         role="button"
         tabIndex={0}
         onClick={() => setSelected(song)}
@@ -152,6 +158,7 @@ export function LibraryPage({ focusStem = "", onFocusHandled }: { focusStem?: st
             ? <CoverImage song={song} busy={refreshingId === song.id} />
             : <FileAudio />}
           <span>{song.format.toUpperCase()}</span>
+          {song.archived && <em className="archive-badge" title={`보관 폴더로 이동됨: ${song.root}`}>보관됨</em>}
         </div>
         {song.format === "mp4" && <button
           type="button"
@@ -188,7 +195,14 @@ export function LibraryPage({ focusStem = "", onFocusHandled }: { focusStem?: st
     {visible.length === 0 && !loading && songs.length > 0 && <p className="library-status">검색 결과가 없습니다.</p>}
 
     {pendingDelete && <DeleteDialog song={pendingDelete} onCancel={() => setPendingDelete(null)} onConfirm={() => void remove(pendingDelete)} />}
-    {selected && <SongDialog song={selected} version={coverVersion} onClose={() => setSelected(null)} onCoverChanged={() => { setCoverVersion((value) => value + 1); void load(); }} />}
+    {selected && <SongDialog song={selected} version={coverVersion} onUpdated={(id, patch) => {
+      setSongs((current) => current.map((item) => (item.id === id ? { ...item, ...patch } : item)));
+      setSelected((current) => (current && current.id === id ? { ...current, ...patch } : current));
+    }}
+      onRegenerated={(job) => {
+        setSelected(null);
+        onJobsCreated?.([job]);
+      }} onClose={() => setSelected(null)} onCoverChanged={() => { setCoverVersion((value) => value + 1); void load(); }} />}
   </section>;
 }
 
@@ -337,13 +351,109 @@ function AudioBar({ src, title }: { src: string; title: string }) {
   </>;
 }
 
-function SongDialog({ song, version, onClose, onCoverChanged }: { song: LibrarySong; version: number; onClose: () => void; onCoverChanged: () => void }) {
+function SongDialog({ song, version, onClose, onCoverChanged, onUpdated, onRegenerated }: {
+  song: LibrarySong;
+  version: number;
+  onClose: () => void;
+  onCoverChanged: () => void;
+  onUpdated: (id: string, patch: Partial<Pick<LibrarySong, "title" | "lyrics" | "style">>) => void;
+  onRegenerated: (job: GenerationJob) => void;
+}) {
   const closeRef = useRef<HTMLButtonElement>(null);
-  const [working, setWorking] = useState(false);
+  const [working, setWorking] = useState<"" | "cover" | "save" | "regenerate">("");
   const [message, setMessage] = useState("");
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(song.title);
+  const [lyricsDraft, setLyricsDraft] = useState(song.lyrics);
+  const [styleDraft, setStyleDraft] = useState(song.style);
+
+  // A song with only section tags in its lyric is an instrumental piece: SongYUE2 ignores the lyric
+  // for it, so it is not offered for editing.
+  const instrumental = !song.lyrics.replace(/\[[^\]]*\]/g, "").trim();
+  const dirty = (!instrumental && lyricsDraft !== song.lyrics) || styleDraft !== song.style;
+  const dirtyRef = useRef(false);
+  dirtyRef.current = dirty;
+
+  useEffect(() => {
+    setLyricsDraft(song.lyrics);
+    setStyleDraft(song.style);
+  }, [song.id, song.lyrics, song.style]);
+
+  function requestClose() {
+    if (dirtyRef.current && !window.confirm("저장하지 않은 가사·스타일 변경이 있습니다. 변경을 버리고 닫을까요?")) return;
+    onClose();
+  }
+
+  function startEditing() {
+    setDraft(song.title);
+    setMessage("");
+    setEditing(true);
+  }
+
+  async function saveTitle(event: React.FormEvent) {
+    event.preventDefault();
+    const next = draft.trim();
+    if (!next || next === song.title) {
+      setEditing(false);
+      return;
+    }
+    setWorking("save");
+    try {
+      const saved = await api.updateSong(song.id, { title: next });
+      onUpdated(song.id, { title: saved.title });
+      setEditing(false);
+      setMessage("제목을 바꿨습니다.");
+    } catch (cause) {
+      setMessage(cause instanceof Error ? cause.message : "제목을 바꾸지 못했습니다.");
+    } finally {
+      setWorking("");
+    }
+  }
+
+  // Saves only what changed; the audio file is never touched. Returns false when it did not save.
+  async function saveTexts(): Promise<boolean> {
+    if (!dirty) return true;
+    if (!styleDraft.trim()) {
+      setMessage("스타일은 비워 둘 수 없습니다.");
+      return false;
+    }
+    const patch: { lyrics?: string; style?: string } = {};
+    if (!instrumental && lyricsDraft !== song.lyrics) patch.lyrics = lyricsDraft;
+    if (styleDraft !== song.style) patch.style = styleDraft;
+    const saved = await api.updateSong(song.id, patch);
+    onUpdated(song.id, { lyrics: saved.lyrics, style: saved.style });
+    return true;
+  }
+
+  async function saveClick() {
+    setWorking("save");
+    setMessage("");
+    try {
+      if (await saveTexts()) setMessage("가사·스타일을 저장했습니다.");
+    } catch (cause) {
+      setMessage(cause instanceof Error ? cause.message : "저장하지 못했습니다.");
+    } finally {
+      setWorking("");
+    }
+  }
+
+  async function regenerate() {
+    if (!window.confirm("이 가사·스타일로 새 곡을 만듭니다. 지금 곡은 그대로 남고, 새 곡은 작업 현황에서 확인한 뒤 직접 업로드할 수 있습니다. 계속할까요?")) return;
+    setWorking("regenerate");
+    setMessage("");
+    try {
+      if (!(await saveTexts())) return;
+      const { job } = await api.regenerateSong(song.id);
+      onRegenerated(job);
+    } catch (cause) {
+      setMessage(cause instanceof Error ? cause.message : "노래를 다시 만들지 못했습니다.");
+    } finally {
+      setWorking("");
+    }
+  }
 
   async function newCover() {
-    setWorking(true);
+    setWorking("cover");
     setMessage("");
     try {
       await api.recoverCover(song.id);
@@ -352,37 +462,96 @@ function SongDialog({ song, version, onClose, onCoverChanged }: { song: LibraryS
     } catch (cause) {
       setMessage(cause instanceof Error ? cause.message : "앨범 사진을 바꾸지 못했습니다.");
     } finally {
-      setWorking(false);
+      setWorking("");
     }
   }
 
   useEffect(() => {
     closeRef.current?.focus();
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onClose();
+      if (event.key === "Escape") requestClose();
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
+    // requestClose only reads refs, so it never goes stale.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [onClose]);
 
-  return <div className="modal-backdrop" onClick={onClose} role="presentation">
+  const busy = working !== "";
+
+  return <div className="modal-backdrop" onClick={requestClose} role="presentation">
     <div className="song-dialog" role="dialog" aria-modal="true" aria-label={song.title} onClick={(event) => event.stopPropagation()}>
       <header>
-        <div><span className="eyebrow">{song.fileName}</span><h2>{song.title}</h2></div>
-        <button ref={closeRef} type="button" className="icon-button" onClick={onClose} aria-label="닫기"><X /></button>
+        <div className="song-dialog-heading">
+          <span className="eyebrow">{song.fileName}</span>
+          {editing
+            ? <form className="title-edit" onSubmit={(event) => void saveTitle(event)}>
+              <input
+                autoFocus
+                value={draft}
+                maxLength={100}
+                aria-label="곡 제목"
+                onChange={(event) => setDraft(event.target.value)}
+                onKeyDown={(event) => {
+                  // Escape cancels the edit; it must not also close the whole dialog.
+                  if (event.key === "Escape") {
+                    event.stopPropagation();
+                    setEditing(false);
+                  }
+                }}
+              />
+              <button type="submit" className="icon-button" disabled={busy || !draft.trim()} aria-label="제목 저장" title="저장">{working === "save" ? <LoaderCircle className="spin" /> : <Check />}</button>
+              <button type="button" className="icon-button" disabled={busy} onClick={() => setEditing(false)} aria-label="수정 취소" title="취소"><X /></button>
+            </form>
+            : <h2>
+              {song.title}
+              <button type="button" className="icon-button title-edit-button" onClick={startEditing} aria-label="제목 수정" title="제목 수정"><Pencil /></button>
+            </h2>}
+        </div>
+        <button ref={closeRef} type="button" className="icon-button" onClick={requestClose} aria-label="닫기"><X /></button>
       </header>
       <AudioBar key={version} src={`${song.audioUrl}?v=${version}`} title={song.title} />
       <div className="song-dialog-body">
-        <section><h3>가사</h3><pre className="song-text">{song.lyrics || "저장된 가사가 없습니다."}</pre></section>
-        <section><h3>스타일</h3><pre className="song-text">{song.style || "저장된 스타일이 없습니다."}</pre></section>
+        <section>
+          <h3>가사 {instrumental && <em className="edit-note">연주곡은 가사를 쓰지 않습니다</em>}</h3>
+          <textarea
+            className="song-edit"
+            value={lyricsDraft}
+            disabled={instrumental || busy}
+            onChange={(event) => setLyricsDraft(event.target.value)}
+            spellCheck={false}
+            aria-label="가사"
+            placeholder="저장된 가사가 없습니다."
+          />
+        </section>
+        <section>
+          <h3>스타일</h3>
+          <textarea
+            className="song-edit"
+            value={styleDraft}
+            disabled={busy}
+            onChange={(event) => setStyleDraft(event.target.value)}
+            spellCheck={false}
+            aria-label="스타일"
+            placeholder="저장된 스타일이 없습니다."
+          />
+        </section>
       </div>
       <footer>
-        {song.format === "mp4" && (
-          <button type="button" className="ghost-button" disabled={working} onClick={() => void newCover()}>
-            {working ? <LoaderCircle className="spin" size={13} /> : <ImagePlus size={13} />} 앨범 사진 새로 만들기
+        {dirty && (
+          <button type="button" className="primary-button small" disabled={busy} onClick={() => void saveClick()}>
+            {working === "save" ? <LoaderCircle className="spin" size={13} /> : <Check size={13} />} 저장
           </button>
         )}
-        {message && <span>{message}</span>}
+        {song.format === "mp4" && (
+          <button type="button" className="ghost-button" disabled={busy} onClick={() => void newCover()}>
+            {working === "cover" ? <LoaderCircle className="spin" size={13} /> : <ImagePlus size={13} />} 앨범 사진 새로 만들기
+          </button>
+        )}
+        <button type="button" className="ghost-button" disabled={busy} onClick={() => void regenerate()}>
+          {working === "regenerate" ? <LoaderCircle className="spin" size={13} /> : <Music4 size={13} />} 노래 다시 만들기
+        </button>
+        {message && <span className="dialog-message">{message}</span>}
         <span>{song.format.toUpperCase()}</span>
         {song.size !== null && <span>{(song.size / 1024 / 1024).toFixed(1)} MB</span>}
         {song.modifiedAt && <span>{new Date(song.modifiedAt).toLocaleString("ko-KR")}</span>}

@@ -1,6 +1,6 @@
 ﻿import { createServer } from "node:http";
 import { spawn } from "node:child_process";
-import { mkdir, mkdtemp, rename, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import { randomUUID } from "node:crypto";
 import { createReadStream } from "node:fs";
@@ -13,7 +13,7 @@ import { SongYueError, toPublicError } from "./songyue/errors.mjs";
 import { envValue, loadEnvFile } from "./env.mjs";
 import { SongYueJobManager } from "./songyue/job-manager.mjs";
 import { createJobStore } from "./songyue/job-store.mjs";
-import { defaultOutputRoot } from "./songyue/output-path.mjs";
+import { allocateOutputPath, defaultOutputRoot, fileDateStamp } from "./songyue/output-path.mjs";
 import { writeSongSidecars } from "./songyue/sidecar.mjs";
 import { createFallbackLlmClient, generateLyricsAndStyles, generateStylesForLyrics } from "./services/llm.mjs";
 import { prepareSong, queueSong } from "./services/auto-song.mjs";
@@ -23,7 +23,9 @@ import { listDirectory } from "./services/browse.mjs";
 import { readLibrary, deleteLibrarySong } from "./services/library.mjs";
 import { YouTubeUploader, isYouTubeVideoFile } from "./services/youtube.mjs";
 import { applyAfterUpload } from "./services/after-upload.mjs";
-import { buildSongVideo, coverSeed, extractAudio } from "./services/song-video.mjs";
+import { updateLibrarySong } from "./services/library-edit.mjs";
+import { buildRegenerationRequest } from "./services/regenerate.mjs";
+import { buildSongVideo, createVideoComposer, extractAudio } from "./services/song-video.mjs";
 import { createAuthorizationUrl, linkYoutubeChannel } from "./services/youtube-oauth.mjs";
 import {
   fromClientSettings,
@@ -120,7 +122,9 @@ async function resolveUploadAccount(job) {
   return accountForRole(settings, role) ?? null;
 }
 
-async function uploadSong(result, job) {
+async function uploadSong(result, job, _index, options = {}) {
+  // A song made again from the library is listened to first; it is only uploaded when asked for.
+  if (job.meta?.noUpload && !options.manual) return null;
   // Audio-only songs stay in the library; only the mp4 video is published.
   if (!isYouTubeVideoFile(result.path)) return null;
   const account = await resolveUploadAccount(job);
@@ -145,7 +149,7 @@ async function uploadSong(result, job) {
     privacyStatus: youtube.privacyStatus,
   });
   // Only a video that really reached YouTube may be moved or deleted from this machine.
-  if (video.id) await applyAfterUpload(result, youtube);
+  if (video.id) await applyAfterUpload(result, { ...youtube, title: job.request.title });
   return {
     accountId: account.id,
     accountLabel: account.label,
@@ -158,7 +162,6 @@ async function uploadSong(result, job) {
 // video is put together here. Without ffmpeg the songs keep SongYUE2's own mp4.
 const ffmpegPath = process.env.FFMPEG_PATH || "ffmpeg";
 const canComposeVideo = Boolean(process.env.FFMPEG_PATH) || isCommandInstalled("ffmpeg");
-const coverPlans = new WeakMap();
 
 function optionalLlmClient(settings) {
   try {
@@ -168,29 +171,44 @@ function optionalLlmClient(settings) {
   }
 }
 
-async function composeSongVideo({ audioPath, outputPath, job, sequence }) {
-  const settings = await settingsService.load();
-  const instrumental = job.request.mode === "instrumental";
-  const built = await buildSongVideo({
-    audioPath,
-    outputPath,
-    title: job.request.title || "",
-    lyrics: instrumental ? "" : job.request.lyric,
-    style: job.request.style,
-    instrumental,
-    seed: coverSeed(job.id, sequence),
-    plan: coverPlans.get(job),
-    llm: optionalLlmClient(settings),
-    env: process.env,
-    ffmpeg: ffmpegPath,
+const composeSongVideo = createVideoComposer({
+  getLlm: async () => optionalLlmClient(await settingsService.load()),
+  env: process.env,
+  ffmpeg: ffmpegPath,
+});
+
+const SERIAL_FILE = path.join(ROOT, "data", "runtime", "serial.json");
+
+// The highest number handed out, and for which day: a number only counts for its own day, because the
+// numbers start again at 1 every day.
+async function readSerialFloor(dateStamp) {
+  try {
+    const saved = JSON.parse(await readFile(SERIAL_FILE, "utf8"));
+    return saved.date === dateStamp ? Number(saved.last) || 0 : 0;
+  } catch {
+    return 0;
+  }
+}
+
+// Song numbers (YYMMDD-1, YYMMDD-2, ...) restart at 1 every day but must never repeat within a day,
+// even after a song has been moved out of the output folder: the archive folder is looked at too, and
+// the highest number handed out today is remembered on disk.
+async function allocateOutput(options) {
+  const { youtube } = await settingsService.load();
+  const dateStamp = fileDateStamp(options.date ?? new Date());
+  const allocated = await allocateOutputPath({
+    ...options,
+    extraRoots: [youtube.moveFolder].filter(Boolean),
+    minSerial: await readSerialFloor(dateStamp),
   });
-  coverPlans.set(job, built.plan);
-  await rm(audioPath, { force: true });
-  return { source: built.source };
+  await mkdir(path.dirname(SERIAL_FILE), { recursive: true });
+  await writeFile(SERIAL_FILE, JSON.stringify({ date: allocated.dateStamp, last: allocated.serial }), "utf8");
+  return allocated;
 }
 
 const jobManager = new SongYueJobManager({
   client: songYueClient,
+  allocateOutput,
   uploadSong,
   composeVideo: canComposeVideo ? composeSongVideo : null,
   // The job manager passes the lyric, style and the chosen candidate index for the current job.
@@ -219,13 +237,29 @@ async function handleLlmStatus(response) {
   sendJson(response, 200, { provider: settings.llm.provider, clis });
 }
 
+// The library is the output folder plus the archive folder songs are moved to after uploading, so a
+// moved song does not vanish from it. Each song says which one it is in (archived / root).
+async function readAllSongs(settings) {
+  const outputRoot = await outputRootFor(settings);
+  const songs = (await readLibrary({ outputRoot })).songs.map((song) => ({ ...song, archived: false, root: outputRoot }));
+  const archiveRoot = settings.youtube.moveFolder;
+  if (archiveRoot && path.resolve(archiveRoot) !== path.resolve(outputRoot)) {
+    const taken = new Set(songs.map((song) => song.id));
+    for (const song of (await readLibrary({ outputRoot: archiveRoot })).songs) {
+      if (!taken.has(song.id)) songs.push({ ...song, archived: true, root: archiveRoot });
+    }
+  }
+  songs.sort((a, b) => b.dateStamp.localeCompare(a.dateStamp) || b.serial - a.serial);
+  return { outputRoot, archiveRoot: archiveRoot || "", songs };
+}
+
 async function handleLibrary(response) {
   const settings = await settingsService.load();
-  const outputRoot = await outputRootFor(settings);
-  const { songs } = await readLibrary({ outputRoot });
+  const { outputRoot, archiveRoot, songs } = await readAllSongs(settings);
   // The audio src is a same-origin API route so the popup player does not need file:// access.
   sendJson(response, 200, {
     outputRoot,
+    archiveRoot,
     songs: songs.map((song) => ({ ...song, audioUrl: `/api/library/audio/${encodeURIComponent(song.id)}` })),
   });
 }
@@ -236,8 +270,7 @@ async function handleLibrary(response) {
  */
 async function handleLibraryAudio(id, response) {
   const settings = await settingsService.load();
-  const outputRoot = await outputRootFor(settings);
-  const { songs } = await readLibrary({ outputRoot });
+  const { songs } = await readAllSongs(settings);
   const song = songs.find((item) => item.id === id);
   if (!song) {
     sendJson(response, 404, { error: "해당 음악을 찾을 수 없습니다.", code: "SONG_NOT_FOUND" });
@@ -295,7 +328,7 @@ function makeThumbnail(videoPath, target) {
 async function handleLibraryThumb(id, response) {
   if (!canComposeVideo) throw new SongYueError("ffmpeg를 찾을 수 없습니다.", { code: "FFMPEG_MISSING", status: 404 });
   const settings = await settingsService.load();
-  const { songs } = await readLibrary({ outputRoot: await outputRootFor(settings) });
+  const { songs } = await readAllSongs(settings);
   const song = songs.find((item) => item.id === id);
   if (!song || song.format !== "mp4") throw new SongYueError("표지를 찾을 수 없습니다.", { code: "THUMB_NOT_FOUND", status: 404 });
 
@@ -319,7 +352,7 @@ async function handleLibraryCover(id, response) {
   if (!canComposeVideo) throw new SongYueError("ffmpeg를 찾을 수 없어 앨범 사진을 바꿀 수 없습니다.", { code: "FFMPEG_MISSING", status: 409 });
   if (coverBusy) throw new SongYueError("다른 곡의 앨범 사진을 만드는 중입니다. 잠시 뒤에 다시 시도해 주세요.", { code: "COVER_BUSY", status: 409 });
   const settings = await settingsService.load();
-  const { songs } = await readLibrary({ outputRoot: await outputRootFor(settings) });
+  const { songs } = await readAllSongs(settings);
   const song = songs.find((item) => item.id === id);
   if (!song) throw new SongYueError("해당 음악을 찾을 수 없습니다.", { code: "SONG_NOT_FOUND", status: 404 });
   if (song.format !== "mp4") throw new SongYueError("앨범 사진은 mp4 영상 곡에만 바꿀 수 있습니다.", { code: "SONG_NOT_VIDEO", status: 400 });
@@ -359,13 +392,38 @@ async function handleLibraryCover(id, response) {
 
 async function handleLibraryDelete(id, response) {
   const settings = await settingsService.load();
-  const outputRoot = await outputRootFor(settings);
-  const result = await deleteLibrarySong({ id, outputRoot });
+  const { songs } = await readAllSongs(settings);
+  const song = songs.find((item) => item.id === id);
+  const result = song ? await deleteLibrarySong({ id, outputRoot: song.root }) : null;
   if (!result) {
     sendJson(response, 404, { error: "해당 음악을 찾을 수 없습니다.", code: "SONG_NOT_FOUND" });
     return;
   }
-  sendJson(response, 200, { ...result, outputRoot });
+  sendJson(response, 200, { ...result, outputRoot: song.root });
+}
+
+// Title, lyric and style of a song can be edited; the audio never changes.
+async function handleLibraryUpdate(id, request, response) {
+  const body = await readJsonBody(request);
+  const settings = await settingsService.load();
+  const { songs } = await readAllSongs(settings);
+  const song = songs.find((item) => item.id === id);
+  if (!song) throw new SongYueError("해당 음악을 찾을 수 없습니다.", { code: "SONG_NOT_FOUND", status: 404 });
+  const patch = {};
+  for (const key of ["title", "lyrics", "style"]) if (body[key] !== undefined) patch[key] = body[key];
+  sendJson(response, 200, await updateLibrarySong({ outputRoot: song.root, id, ...patch }));
+}
+
+// Makes the song again from its (possibly edited) lyric and style, as a new song next to the old one.
+async function handleLibraryRegenerate(id, response) {
+  const settings = await settingsService.load();
+  await syncSongYueUrl(settings);
+  const { outputRoot, songs } = await readAllSongs(settings);
+  const song = songs.find((item) => item.id === id);
+  if (!song) throw new SongYueError("해당 음악을 찾을 수 없습니다.", { code: "SONG_NOT_FOUND", status: 404 });
+  if (!String(song.style ?? "").trim()) throw new SongYueError("스타일이 비어 있어 다시 만들 수 없습니다.", { code: "STYLE_REQUIRED", status: 400 });
+  const job = jobManager.enqueue(buildRegenerationRequest(song, { outputRoot }));
+  sendJson(response, 202, { job: toClientJob(job) });
 }
 
 async function handleHealth(response) {
@@ -658,7 +716,10 @@ const server = createServer(async (request, response) => {
     if (libraryThumb && method === "GET") return await handleLibraryThumb(decodeURIComponent(libraryThumb[1]), response);
     const libraryCover = /^\/api\/library\/([^/]+)\/cover$/.exec(pathname);
     if (libraryCover && method === "POST") return await handleLibraryCover(decodeURIComponent(libraryCover[1]), response);
+    const libraryRegenerate = /^\/api\/library\/([^/]+)\/regenerate$/.exec(pathname);
+    if (libraryRegenerate && method === "POST") return await handleLibraryRegenerate(decodeURIComponent(libraryRegenerate[1]), response);
     const librarySong = /^\/api\/library\/([^/]+)$/.exec(pathname);
+    if (librarySong && method === "PATCH") return await handleLibraryUpdate(decodeURIComponent(librarySong[1]), request, response);
     if (librarySong && method === "DELETE") return await handleLibraryDelete(decodeURIComponent(librarySong[1]), response);
     if (pathname === "/api/llm/status" && method === "GET") return await handleLlmStatus(response);
     if (pathname === "/api/lyrics/generate" && method === "POST") return await handleLyrics(request, response);

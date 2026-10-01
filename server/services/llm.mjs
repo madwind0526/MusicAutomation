@@ -315,25 +315,43 @@ function normalizeStyles(input) {
   return styles;
 }
 
-// The style text is what SongYUE2 reads and what the video art is drawn from: a "male and female"
-// vocal in an instrumental's style produced a video of a duet at a microphone. The direction often
-// still names a singer (it was written for the vocal versions), so the rule is stated outright and the
-// answer is checked, not just hoped for.
-const INSTRUMENTAL_STYLE_RULE =
-  'This piece has no vocals at all. Write the vocal clause exactly as "Vocals are absent" followed by the instrument that carries the melody, and never mention a singer, a duet, a choir, humming, voices, or a male or female voice anywhere in the style.';
-const INSTRUMENTAL_VOCAL_WORDS = /\b(?:male|female|duet|choir|singers?|vocalists?|sung|humming|voices?)\b/i;
+// The style text is what SongYUE2 reads, and ANY mention of vocals - even "Vocals are absent" or "no
+// singing" - makes it produce vocals: the word itself is what the model picks up. So an instrumental's
+// style has no vocal clause at all (three clauses, not four) and is rejected if it names vocals, a
+// voice, a singer or singing anywhere. A "duet" in the style also drew a duet at a microphone in the
+// video art.
+const INSTRUMENTAL_STYLE_EXAMPLE =
+  "Style: minimal neo-classical ambient with solo felt piano, Felt piano arpeggios, low cello drone and bowed vibraphone create a spacious, rain-soaked melancholy, " +
+  "Tempo slow at 68 BPM, emphasizing stillness, hesitation and drifting rubato, Mood: intimate, wistful, like a quiet night by a window";
+
+const INSTRUMENTAL_STYLE_SYSTEM_PROMPT = `You are a music producer who writes SongYUE2 style prompts for instrumental pieces.
+Answer with one JSON object only, no commentary and no code fence.
+
+Rules:
+- Put exactly 1 style in "styles": the single best fit for the arrangement you are given.
+- Write "genre", "name" and "prompt" in English.
+- Aim for about ${TARGET_STYLE_PROMPT_CHARS} characters. Staying near that is what matters; a little over is fine, but do not run past ${MAX_STYLE_PROMPT_CHARS} characters.
+- Keep only these three comma separated clauses, keeping the labels exactly as "Style:", "Tempo" and "Mood:":
+  Style: <genre> with <lead instrument>, <instrumentation> create(s) a <atmosphere>, Tempo <tempo>, <what the tempo emphasises>, Mood: <mood, optionally compared to a scene or image>
+- Describe only instruments and sound. Never write the words vocal, vocals, voice, singer, singing, sung, choir, humming, lyrics, male, female or duet anywhere - not even to say they are absent.
+- Write "Tempo" as its own clause with no colon. One short clause per label, no extra clauses, no lists, no production notes, no second sentence, and do not repeat the genre.
+- Use this example as the reference for the structure and for the length:
+  ${INSTRUMENTAL_STYLE_EXAMPLE}`;
+
+const INSTRUMENTAL_VOCAL_WORDS = /\b(?:vocals?|vocalists?|voices?|singers?|singing|sing|sung|choir|choral|humming|hum|lyrics?|male|female|duet|a cappella)\b/i;
 
 async function createStyles({ direction, title, source, mode }, client) {
+  const instrumental = mode === "instrumental";
   const ask = (retryNote) =>
     client.complete(
-      STYLE_SYSTEM_PROMPT,
-      `Create 1 style that suits the original direction and the ${mode === "instrumental" ? "instrumental arrangement" : "lyrics"}.
-${mode === "instrumental" ? INSTRUMENTAL_STYLE_RULE : ""}
+      instrumental ? INSTRUMENTAL_STYLE_SYSTEM_PROMPT : STYLE_SYSTEM_PROMPT,
+      `Create 1 style that suits the original direction and the ${instrumental ? "instrumental arrangement" : "lyrics"}.
+${instrumental ? "The direction may describe a singer or a vocal sound because it was written for the sung versions of the song. Ignore every singer and vocal detail in it and use only its scene, feeling and instruments." : ""}
 Original direction: ${direction}
 Song title: ${title}
-${mode === "instrumental" ? "Instrumental arrangement" : "Lyrics"}:
+${instrumental ? "Instrumental arrangement" : "Lyrics"}:
 ${source}
-JSON shape: {"styles":[{"id":"style-1","genre":"English genre","name":"English style name","prompt":"${STYLE_FORMAT_EXAMPLE}"}]}
+JSON shape: {"styles":[{"id":"style-1","genre":"English genre","name":"English style name","prompt":"${instrumental ? INSTRUMENTAL_STYLE_EXAMPLE : STYLE_FORMAT_EXAMPLE}"}]}
 ${retryNote}`
     );
 
@@ -365,6 +383,9 @@ ${retryNote}`
 }
 
 function retryNote(best, lastError, attempt) {
+  if (lastError?.code === "LLM_STYLE_HAS_VOCALS") {
+    return "Your style named vocals, a voice or a singer. This is an instrumental piece: describe only instruments and sound, and never use the words vocal, voice, singer, singing, choir, humming, male, female or duet - not even to say they are absent.";
+  }
   const notices = [
     "",
     `Your previous answer was rejected. Output the JSON object only, with exactly ${STYLE_COUNT} style.`

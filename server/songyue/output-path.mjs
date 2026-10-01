@@ -23,15 +23,17 @@ export function defaultOutputRoot() {
 const STEM_PATTERN = /^(\d{6})-(\d+)(?:-(lyric|style|info))?$/;
 
 /**
- * Serial is per-day and counts every generated song, not just the ones of the currently selected
- * format - generating wav and mp4 on the same day must not hand out the same number twice.
+ * The next serial of a day: one past the highest number any song file of THAT day has used, sidecars
+ * included, so every day starts again at 1 (YYMMDD-1, YYMMDD-2, ...). Counting only the audio let a
+ * song whose video had been moved away hand its number out a second time, and the new song then
+ * overwrote the first one's lyric and style files. Without a date every day is counted together.
  */
-export function nextSerialFromNames(names) {
+export function nextSerialFromNames(names, dateStamp) {
   let highest = 0;
   for (const name of names) {
     const match = STEM_PATTERN.exec(stripExtension(name));
     if (!match) continue;
-    if (match[3]) continue;
+    if (dateStamp && match[1] !== dateStamp) continue;
     highest = Math.max(highest, Number.parseInt(match[2], 10));
   }
   return highest + 1;
@@ -66,12 +68,23 @@ export async function allocateOutputPath({
   outputFormat,
   date = new Date(),
   fs = { mkdir, readdir },
+  // Folders that hold songs which were moved out of the output folder, and the highest number handed
+  // out today: both keep a number from being used twice after the files have left.
+  extraRoots = [],
+  minSerial = 0,
 } = {}) {
   const root = outputRoot ?? defaultOutputRoot();
   await fs.mkdir(root, { recursive: true });
   const names = await fs.readdir(root);
+  for (const extra of extraRoots) {
+    try {
+      names.push(...(await fs.readdir(extra)));
+    } catch {
+      // An archive folder that does not exist yet simply has no songs.
+    }
+  }
   const dateStamp = fileDateStamp(date);
-  const serial = nextSerialFromNames(names);
+  const serial = Math.max(nextSerialFromNames(names, dateStamp), Number(minSerial) + 1);
   const stem = outputStem(dateStamp, serial);
   const fileName = songFileName(stem, outputFormat);
   return { root, folder: root, dateStamp, serial, stem, fileName, path: path.join(root, fileName) };

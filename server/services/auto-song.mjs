@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+
 import { SongYueError } from "../songyue/errors.mjs";
 import { pickDirection } from "./direction-pool.mjs";
 import {
@@ -109,8 +111,15 @@ export async function queueSong(input = {}, { client, jobManager, onStep } = {})
   const songs = [];
   const skipped = [];
 
+  // One album picture for the whole set: the Korean, English, Japanese and instrumental songs of this
+  // batch all wear the same picture, planned from the English lyric so the scene is drawn from English
+  // words. This object is shared by reference by every job of the set; the Korean job is queued before
+  // the English translation exists, so the English text is filled in here as soon as it is known and is
+  // read when the picture is made, minutes after the song started.
+  const cover = { group: randomUUID(), title, lyrics: lyric, style: baseStyle };
+
   report("song", "한국어 곡을 생성하는 중");
-  songs.push({ language: "ko", title, jobId: enqueue(jobManager, { ...shared, title, lyric, style: baseStyle, mode, meta: { language: "ko" } }) });
+  songs.push({ language: "ko", title, jobId: enqueue(jobManager, { ...shared, title, lyric, style: baseStyle, mode, meta: { language: "ko", cover } }) });
 
   if (mode === "melody") {
     for (const language of languages) {
@@ -129,6 +138,10 @@ export async function queueSong(input = {}, { client, jobManager, onStep } = {})
         skipped.push({ language, error: `${LANGUAGE_LABELS[language]} 가사가 비어 있습니다.` });
         continue;
       }
+      if (language === "en") {
+        cover.title = entry.title || cover.title;
+        cover.lyrics = entry.lyrics;
+      }
       report("song", `${LANGUAGE_LABELS[language]} 곡을 생성하는 중`);
       songs.push({
         language,
@@ -141,7 +154,7 @@ export async function queueSong(input = {}, { client, jobManager, onStep } = {})
           // The vocal-free track is an instrumental job even though the song it came from has vocals;
           // the job's mode also decides that its upload description carries no lyrics.
           mode: language === "inst" ? "instrumental" : mode,
-          meta: { language },
+          meta: { language, cover },
         }),
       });
     }

@@ -46,9 +46,12 @@ export async function makeSongCover({ title, lyrics, style, instrumental, seed, 
   return { ...found, plan: usedPlan };
 }
 
-/** Cover picture + finished audio -> the mp4 that gets uploaded. */
-export async function buildSongVideo({ audioPath, outputPath, title, lyrics, style, instrumental, seed, plan, llm, env, ffmpeg = "ffmpeg", fetchImpl }) {
-  const cover = await makeSongCover({ title, lyrics, style, instrumental, seed, plan, llm, env, ffmpeg, fetchImpl });
+/**
+ * Cover picture + finished audio -> the mp4 that gets uploaded. A picture that was already made
+ * (the songs of one set share it) can be passed in as `cover`; otherwise one is made here.
+ */
+export async function buildSongVideo({ audioPath, outputPath, title, lyrics, style, instrumental, seed, plan, cover: ready, llm, env, ffmpeg = "ffmpeg", fetchImpl }) {
+  const cover = ready ?? (await makeSongCover({ title, lyrics, style, instrumental, seed, plan, llm, env, ffmpeg, fetchImpl }));
   if (!cover.buffer) throw new Error(`표지 이미지를 만들지 못했습니다. ${cover.notes.join(" / ")}`);
   const dir = await mkdtemp(path.join(os.tmpdir(), "music-automation-cover-"));
   try {
@@ -73,4 +76,70 @@ export function extractAudio({ videoPath, audioPath, ffmpeg = "ffmpeg", spawnImp
     child.once("error", reject);
     child.once("close", (code) => (code === 0 ? resolve(audioPath) : reject(new Error(`ffmpeg 오디오 추출 실패 (${code})`))));
   });
+}
+
+const MAX_KEPT_SET_COVERS = 60;
+
+/**
+ * The function the job manager calls to turn a finished song into its video. The songs of one set
+ * (the Korean, English, Japanese and instrumental songs of a batch) share one picture per take: the
+ * k-th song of every track wears the same picture, made once by whichever song comes first and reused
+ * by the others. The scene is planned from the set's English lyric and style - not from a Korean or
+ * Japanese lyric, or an instrumental's empty one - so every track gets the same scene. Only the last
+ * few dozen pictures are kept in memory.
+ */
+export function createVideoComposer({ getLlm, env, ffmpeg = "ffmpeg", makeCover = makeSongCover, buildVideo = buildSongVideo, remove = rm }) {
+  const setCovers = new Map();
+  const setPlans = new Map();
+  const jobPlans = new WeakMap();
+
+  return async function composeSongVideo({ audioPath, outputPath, job, sequence }) {
+    const llm = await getLlm();
+    const set = job.meta?.cover;
+    const setLyrics = String(set?.lyrics ?? "");
+    const input = set?.group
+      ? {
+          title: set.title || job.request.title || "",
+          lyrics: setLyrics,
+          style: set.style || job.request.style,
+          instrumental: !setLyrics.replace(/\[[^\]]*\]/g, "").trim(),
+        }
+      : {
+          title: job.request.title || "",
+          lyrics: job.request.mode === "instrumental" ? "" : job.request.lyric,
+          style: job.request.style,
+          instrumental: job.request.mode === "instrumental",
+        };
+    const key = set?.group ? `${set.group}:${sequence}` : null;
+
+    let cover = key && setCovers.has(key) ? await setCovers.get(key).catch(() => null) : null;
+    if (!cover?.buffer) {
+      const pending = makeCover({
+        ...input,
+        seed: coverSeed(set?.group ?? job.id, sequence),
+        plan: set?.group ? setPlans.get(set.group) : jobPlans.get(job),
+        llm,
+        env,
+        ffmpeg,
+      });
+      if (key) {
+        setCovers.set(key, pending);
+        while (setCovers.size > MAX_KEPT_SET_COVERS) setCovers.delete(setCovers.keys().next().value);
+      }
+      try {
+        cover = await pending;
+      } catch (error) {
+        // A failed picture must not stick: the next song of the set tries again.
+        if (key) setCovers.delete(key);
+        throw error;
+      }
+      if (!cover.buffer && key) setCovers.delete(key);
+      if (set?.group) setPlans.set(set.group, cover.plan);
+      else jobPlans.set(job, cover.plan);
+    }
+
+    const built = await buildVideo({ audioPath, outputPath, cover, ffmpeg });
+    await remove(audioPath, { force: true });
+    return { source: built.source };
+  };
 }

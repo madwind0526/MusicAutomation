@@ -545,3 +545,54 @@ test("영상 합성이 실패해도 곡은 남고 사유가 경고로 기록된�
   assert.equal(finished.results[0].format, "wav");
   assert.match(finished.results[0].warnings.join(" "), /영상 만들기 실패/);
 });
+
+// ---------- song numbers never repeat ----------
+
+test("가사·스타일 파일만 남아 있어도 그 번호는 다시 쓰지 않는다", () => {
+  assert.equal(nextSerialFromNames(["261001-17-lyric.txt", "261001-17-style.txt"]), 18);
+});
+
+test("보관 폴더에 있는 곡의 번호와 지금까지 쓴 가장 큰 번호도 건너뛴다", async () => {
+  const fakeFs = (folders) => ({
+    mkdir: async () => {},
+    readdir: async (folder) => {
+      if (!(folder in folders)) throw new Error("ENOENT");
+      return [...folders[folder]];
+    },
+  });
+  const folders = { out: ["260930-3.mp4"], archive: ["260930-17.mp4", "260930-17-lyric.txt"] };
+
+  const day = new Date(2026, 8, 30);
+
+  const withArchive = await allocateOutputPath({ outputRoot: "out", outputFormat: "mp4", date: day, fs: fakeFs(folders), extraRoots: ["archive", "missing"] });
+  assert.equal(withArchive.serial, 18);
+
+  const withFloor = await allocateOutputPath({ outputRoot: "out", outputFormat: "mp4", date: day, fs: fakeFs(folders), minSerial: 40 });
+  assert.equal(withFloor.serial, 41);
+});
+
+test("번호는 날짜마다 1부터 다시 시작한다", async () => {
+  const fakeFs = (names) => ({ mkdir: async () => {}, readdir: async () => [...names] });
+  const names = ["260930-1.mp4", "260930-2.mp4", "260930-17-lyric.txt", "261001-1.mp4", "261001-2-style.txt"];
+
+  const newDay = await allocateOutputPath({ outputRoot: "out", outputFormat: "mp4", date: new Date(2026, 9, 2), fs: fakeFs(names) });
+  assert.equal(newDay.stem, "261002-1");
+
+  const sameDay = await allocateOutputPath({ outputRoot: "out", outputFormat: "mp4", date: new Date(2026, 9, 1), fs: fakeFs(names) });
+  assert.equal(sameDay.stem, "261001-3", "a day keeps counting up");
+
+  const earlierDay = await allocateOutputPath({ outputRoot: "out", outputFormat: "mp4", date: new Date(2026, 8, 30), fs: fakeFs(names) });
+  assert.equal(earlierDay.stem, "260930-18");
+});
+
+test("어제까지 쓴 가장 큰 번호는 오늘의 번호에 영향을 주지 않는다", async () => {
+  const fakeFs = { mkdir: async () => {}, readdir: async () => ["260930-9.mp4"] };
+  const today = await allocateOutputPath({ outputRoot: "out", outputFormat: "mp4", date: new Date(2026, 9, 1), fs: fakeFs, minSerial: 0 });
+  assert.equal(today.serial, 1);
+});
+
+test("날짜를 주지 않으면 모든 날짜를 합쳐서 센다", () => {
+  assert.equal(nextSerialFromNames(["260930-5.mp4", "261001-9.mp4"]), 10);
+  assert.equal(nextSerialFromNames(["260930-5.mp4", "261001-9.mp4"], "260930"), 6);
+  assert.equal(nextSerialFromNames(["260930-5.mp4"], "261005"), 1);
+});

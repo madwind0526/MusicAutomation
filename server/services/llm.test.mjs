@@ -47,7 +47,7 @@ test("멜로디 모드는 한국어 가사와 스타일을 만든다", async () 
 test("연주곡 모드는 산문 가사 대신 data/instrumental-lyric.txt 템플릿을 쓴다", async () => {
   const responses = [
     JSON.stringify({ title: "새벽 항해", instrumentalPrompt: "Ambient piano, evolving strings, gentle percussion" }),
-    JSON.stringify(styles)
+    JSON.stringify({ styles: [{ id: "style-1", genre: "Ambient", name: "Felt", prompt: "Style: minimal ambient piano piece with solo felt piano, Felt piano carries the melody over soft pads, Tempo slow, Mood: warm" }] })
   ];
   const client = { complete: async () => responses.shift() };
   const result = await generateLyricsAndStyles({ direction: "새벽 바다", mode: "instrumental" }, client);
@@ -435,7 +435,7 @@ const VOCAL_STYLE = {
   styles: [{ id: "style-1", genre: "Indie pop", name: "Duet", prompt: "Style: acoustic indie pop duet ballad, Vocals are male and female, soft, Tempo slow, Mood: warm" }],
 };
 const CLEAN_STYLE = {
-  styles: [{ id: "style-1", genre: "Ambient", name: "Felt", prompt: "Style: minimal ambient piano piece, Vocals are absent, felt piano carries the melody, Tempo slow, Mood: warm" }],
+  styles: [{ id: "style-1", genre: "Ambient", name: "Felt", prompt: "Style: minimal ambient piano piece with solo felt piano, Felt piano carries the melody over soft pads, Tempo slow, Mood: warm" }],
 };
 
 function instrumentalClient(styleAnswers) {
@@ -456,15 +456,31 @@ test("연주곡 스타일에 보컬 표현이 있으면 거절하고 다시 만�
   const client = instrumentalClient([VOCAL_STYLE, CLEAN_STYLE]);
   const result = await generateLyricsAndStyles({ direction: "듀엣이 부르는 겨울 노래", mode: "instrumental" }, client);
 
-  assert.match(result.styles[0].prompt, /Vocals are absent/);
+  assert.equal(/vocal|voice|singer|male|female|duet/i.test(result.styles[0].prompt), false, "the accepted style never names vocals");
   assert.equal(client.seen.filter((user) => user.includes("Create 1 style")).length, 2);
 });
 
-test("연주곡 스타일 요청에는 보컬을 쓰지 말라는 규칙이 들어간다", async () => {
+test("연주곡 스타일 요청은 보컬 항목 없이 악기만 쓰게 하고 방향 속 가수 표현은 무시하게 한다", async () => {
   const client = instrumentalClient([CLEAN_STYLE]);
-  await generateLyricsAndStyles({ direction: "남녀 듀엣 보컬의 노래", mode: "instrumental" }, client);
+  const systems = [];
+  const wrapped = { complete: (system, user) => { systems.push(system); return client.complete(system, user); } };
+  await generateLyricsAndStyles({ direction: "남녀 듀엣 보컬의 노래", mode: "instrumental" }, wrapped);
 
-  assert.ok(client.seen.some((user) => user.includes("no vocals at all")));
+  const styleSystem = systems.find((system) => system.includes("instrumental pieces"));
+  assert.ok(styleSystem, "an instrumental-specific style prompt is used");
+  assert.equal(styleSystem.includes("Vocals are"), false, "no vocal clause in the format");
+  assert.match(styleSystem, /Never write the words vocal/);
+  assert.ok(client.seen.some((user) => user.includes("Ignore every singer and vocal detail")));
+});
+
+test("Vocals are absent 같은 부정 표현도 악기만 스타일에서는 거절한다", async () => {
+  const absent = { styles: [{ id: "style-1", genre: "Ambient", name: "Felt", prompt: "Style: ambient piano, Vocals are absent, Tempo slow, Mood: warm" }] };
+  const noSinging = { styles: [{ id: "style-1", genre: "Ambient", name: "Felt", prompt: "Style: ambient piano with no singing, Tempo slow, Mood: warm" }] };
+  const client = instrumentalClient([absent, noSinging, CLEAN_STYLE]);
+  const result = await generateLyricsAndStyles({ direction: "비 오는 창가", mode: "instrumental" }, client);
+
+  assert.equal(result.styles[0].prompt, CLEAN_STYLE.styles[0].prompt);
+  assert.equal(client.seen.filter((user) => user.includes("Create 1 style")).length, 3);
 });
 
 test("연주곡 스타일이 계속 보컬을 말하면 오류로 알린다", async () => {

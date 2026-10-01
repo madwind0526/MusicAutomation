@@ -2725,3 +2725,86 @@ input[type="range"]::-webkit-slider-thumb {
   outline: none;
   border-color: #7654a8;
 }
+
+.song-edit {
+  width: 100%;
+  min-height: 250px;
+  padding: 11px 12px;
+  color: #c6bcd0;
+  background: #100e14;
+  border: 1px solid #332b3d;
+  border-radius: 6px;
+  font: 10px/1.75 var(--mono);
+  resize: vertical;
+}
+
+.song-edit:focus {
+  outline: none;
+  border-color: #7654a8;
+}
+
+.song-edit:disabled {
+  opacity: 0.6;
+}
+
+.edit-note {
+  margin-left: 6px;
+  color: var(--faint);
+  font-size: 9px;
+  font-style: normal;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+
+.dialog-message {
+  color: var(--text);
+}
+
+.song-dialog > footer {
+  flex-wrap: wrap;
+}
+
+/* Songs moved to the archive folder after uploading keep a card of their own colour. */
+.song-card.archived {
+  border-color: #2f6b58;
+  box-shadow: 0 0 0 1px #2f6b5833;
+}
+
+.song-card.archived:hover {
+  border-color: #46a58a;
+}
+
+.song-card.archived .song-card-foot {
+  border-top-color: #2a4a40;
+}
+
+.archive-badge {
+  position: absolute;
+  left: 8px;
+  top: 8px;
+  z-index: 1;
+  padding: 2px 7px;
+  border: 1px solid #2f6b58;
+  border-radius: 5px;
+  background: #10241d;
+  color: #7fd6b8;
+  font-size: 9px;
+  font-style: normal;
+  letter-spacing: 0.04em;
+}
+
+.library-archive-root {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: 14px;
+  color: #7fd6b8;
+}
+
+.library-archive-root i {
+  width: 9px;
+  height: 9px;
+  border: 1px solid #2f6b58;
+  border-radius: 3px;
+  background: #10241d;
+}

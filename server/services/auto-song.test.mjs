@@ -32,6 +32,8 @@ function scriptedClient({ translations = {} } = {}) {
         if (!answer) throw new Error(`no ${language} translation`);
         return JSON.stringify(answer);
       }
+      // The instrumental style prompt has no vocal clause and its answer may not name vocals.
+      if (system.includes("instrumental pieces")) return JSON.stringify({ styles: [INST_STYLE] });
       if (system.includes("music producer")) return JSON.stringify({ styles: [STYLE] });
       if (user.includes("Design an instrumental piece")) {
         return JSON.stringify({ title: "새벽비", instrumentalPrompt: "Fingerstyle guitar and felt piano" });
@@ -146,7 +148,8 @@ test("한국어만 선택하면 한 곡만 만든다", async () => {
   assert.equal(result.songs[0].label, "한국어");
   assert.equal(jobManager.enqueued.length, 1);
   assert.equal(jobManager.enqueued[0].request.lyric, LYRICS);
-  assert.deepEqual(jobManager.enqueued[0].request.meta, { language: "ko" });
+  assert.equal(jobManager.enqueued[0].request.meta.language, "ko");
+  assert.ok(jobManager.enqueued[0].request.meta.cover.group, "a picture group is set even for one song");
 });
 
 test("준비한 번역을 재사용해 곡을 만든다", async () => {
@@ -329,7 +332,7 @@ const INST_STYLE = {
   id: "style-1",
   genre: "Cinematic ambient",
   name: "Quiet Window Instrumental",
-  prompt: "Style: Cinematic ambient with felt piano, Vocals are absent, Tempo slow, Mood: nostalgic",
+  prompt: "Style: Cinematic ambient with solo felt piano, Felt piano and soft pads create a quiet dawn, Tempo slow, Mood: nostalgic",
 };
 
 test("네 개를 모두 체크하면 한 번 준비한 가사·스타일에서 트랙별 SongYUE2 요청이 나간다", async () => {
@@ -339,9 +342,7 @@ test("네 개를 모두 체크하면 한 번 준비한 가사·스타일에서 �
   const client = {
     log: base.log,
     complete: (system, user) =>
-      system.includes("music producer") && user.includes("instrumental arrangement")
-        ? Promise.resolve(JSON.stringify({ styles: [INST_STYLE] }))
-        : base.complete(system, user),
+      base.complete(system, user),
   };
 
   const prepared = await prepareSong({ mode: "melody", direction: "창가에서 보낸 밤", languages: ["ko", "en", "ja", "inst"] }, { client });
@@ -394,4 +395,38 @@ test("네 개를 모두 체크하면 한 번 준비한 가사·스타일에서 �
 
   // Each track uploads to its own channel, two songs per track.
   assert.deepEqual(uploads, ["ko", "ko", "en", "en", "ja", "ja", "inst", "inst"]);
+});
+
+// ---------- one album picture for the whole set ----------
+
+test("한 세트의 곡들은 같은 그림 묶음을 가리키고 영어 가사가 장면의 재료가 된다", async () => {
+  const client = scriptedClient({
+    translations: { en: { title: "4 AM", lyrics: EN_LYRICS }, ja: { title: "夜更け", lyrics: JA_LYRICS } },
+  });
+  const jobManager = stubJobManager();
+  await queueSong({ ...QUEUE, direction: "창가", languages: ["ko", "en", "ja", "inst"] }, { client, jobManager });
+
+  const covers = jobManager.enqueued.map((job) => job.request.meta.cover);
+  assert.equal(new Set(covers).size, 1, "all four jobs hold the very same cover object");
+  assert.ok(covers[0].group);
+  // The Korean job was queued before the translation existed; the shared object has the English
+  // lyric by the time the picture is made.
+  assert.equal(covers[0].lyrics, EN_LYRICS);
+  assert.equal(covers[0].title, "4 AM");
+  assert.equal(covers[0].style, STYLE.prompt);
+});
+
+test("영어를 고르지 않으면 한국어 가사가 그림 재료로 남는다", async () => {
+  const jobManager = stubJobManager();
+  await queueSong({ ...QUEUE, direction: "창가", languages: ["ko", "inst"] }, { client: scriptedClient(), jobManager });
+
+  assert.equal(jobManager.enqueued[0].request.meta.cover.lyrics, LYRICS);
+});
+
+test("서로 다른 배치는 그림 묶음이 다르다", async () => {
+  const jobManager = stubJobManager();
+  await queueSong(QUEUE, { client: scriptedClient(), jobManager });
+  await queueSong(QUEUE, { client: scriptedClient(), jobManager });
+
+  assert.notEqual(jobManager.enqueued[0].request.meta.cover.group, jobManager.enqueued[1].request.meta.cover.group);
 });

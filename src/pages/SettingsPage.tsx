@@ -1,7 +1,7 @@
 ﻿import { useEffect, useRef, useState } from "react";
 import { Eye, EyeOff, FolderOpen, MonitorPlay, Plus, Save, Trash2 } from "lucide-react";
 import { api } from "../api";
-import type { AfterUploadAction, AppSettings, InstrumentalLora, LlmProviderId, LlmStatus, SongLanguage } from "../types";
+import type { AfterUploadAction, AppSettings, LlmProviderId, LlmStatus, SongLanguage } from "../types";
 import { LANGUAGE_LABELS, SONG_LANGUAGES } from "../types";
 import { pickFolder } from "../lib/filePicker";
 
@@ -85,14 +85,14 @@ export function SettingsPage({ settings, onChange }: SettingsPageProps) {
   const installedLoras = installed ? installed.map((item) => item.name) : null;
   const installedLabels = Object.fromEntries((installed ?? []).map((item) => [item.name, item.displayName]));
 
-  function changeLora(index: number, patch: Partial<InstrumentalLora>) {
-    field("instrumentalLoras", draft.instrumentalLoras.map((lora, at) => (at === index ? { ...lora, ...patch } : lora)));
+  function changeLora(index: number, name: string) {
+    field("instrumentalLoras", draft.instrumentalLoras.map((lora, at) => (at === index ? name : lora)));
   }
   function removeLora(index: number) {
     field("instrumentalLoras", draft.instrumentalLoras.filter((_, at) => at !== index));
   }
   function addLora() {
-    field("instrumentalLoras", [...draft.instrumentalLoras, { name: "", strength: 1 }]);
+    field("instrumentalLoras", [...draft.instrumentalLoras, ""]);
   }
   async function connectYoutube(role: SongLanguage) {
     try {
@@ -141,13 +141,12 @@ export function SettingsPage({ settings, onChange }: SettingsPageProps) {
     <section className="panel settings-panel"><div className="settings-panel-heading"><div><h2>SongYUE2 서버</h2><p>대기 중인 SongYUE2 API 서버 주소를 입력하세요.</p></div><span className="connection-pill"><i /> 확인은 작업 현황에서</span></div><label className="form-field"><span>API 주소</span><input type="url" value={draft.songyueApiUrl} onChange={(e) => field("songyueApiUrl", e.target.value)} placeholder="http://127.0.0.1:4311" /><small>서버 주소만 입력하면 나머지 경로는 자동으로 붙습니다. <code>/api/external/generate</code>를 붙여 넣어도 동일하게 동작합니다.</small></label><label className="form-field"><span>저장 폴더</span><div className="path-input"><input value={draft.outputRoot} onChange={(e) => field("outputRoot", e.target.value)} placeholder="비워 두면 프로젝트의 output 폴더" /><button type="button" aria-label="저장 폴더 선택" onClick={chooseOutputRoot}><FolderOpen /></button></div><small>각 곡은 이 폴더 아래에 <code>YYMMDD-일련번호.확장자</code> 형식으로 저장되고, 같은 이름 뒤에 <code>-lyric.txt</code>, <code>-style.txt</code>가 함께 만들어집니다.</small></label></section>
     <section className="panel settings-panel"><div className="settings-panel-heading"><div><h2>LLM</h2><p>가사와 네 가지 음악 스타일을 생성할 모델을 설정합니다.</p></div></div><div className="form-grid"><label className="form-field"><span className="field-head"><span>제공자</span>{isCli && <small className={cliStatus?.available ? "field-ok" : "field-warn"}>{cliStatus ? (cliStatus.available ? `${provider?.cli === "claude-cli" ? "claude" : "opencode"} 명령을 찾았습니다.` : `${provider?.cli === "claude-cli" ? "claude" : "opencode"} 명령을 찾을 수 없습니다. CLI를 설치해 주세요.`) : "CLI 사용 가능 여부를 확인하는 중입니다..."}</small>}{provider?.note && !isCli && <small>{provider.note}</small>}</span><select value={draft.llmProvider} onChange={(e) => field("llmProvider", e.target.value as LlmProviderId)}>{providerOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label><label className="form-field"><span className="field-head"><span>모델 {isCli && <em>선택</em>}</span><small>{isCli ? "비워 두면 CLI에 설정된 기본 모델을 그대로 사용합니다." : "생성할 모델 이름을 입력하세요."}</small></span><input value={draft.llmModel} onChange={(e) => field("llmModel", e.target.value)} placeholder={isCli ? "비워 두면 CLI 기본 모델 사용" : "gpt-5-mini"} /></label>{needsApiKey && <label className="form-field full"><span>API 키</span><div className="secret-input"><input type={showKey ? "text" : "password"} value={draft.llmApiKey} onChange={(e) => field("llmApiKey", e.target.value)} placeholder={draft.llmApiKeyStored ? "저장된 키가 있습니다. 입력하면 새 키로 교체됩니다." : "환경 변수에 저장된 키는 표시되지 않습니다"} autoComplete="off" /><button type="button" onClick={() => setShowKey(!showKey)} aria-label={showKey ? "API 키 숨기기" : "API 키 보기"}>{showKey ? <EyeOff /> : <Eye />}</button></div><small>{draft.llmApiKeyStored ? "이미 저장된 API 키를 사용하고 있습니다. 비워 두면 기존 키가 유지됩니다." : "키를 입력하면 프로젝트의 secrets 파일에 저장됩니다."}</small></label>}{needsEndpoint && <label className="form-field full"><span>기본 URL</span><input type="url" value={draft.llmBaseUrl} onChange={(e) => field("llmBaseUrl", e.target.value)} placeholder="http://127.0.0.1:11434" /><small>Ollama 서버 주소 또는 OpenAI 호환 API의 전체 주소를 입력하세요.</small></label>}</div></section>
     <section className="panel settings-panel"><div className="settings-panel-heading"><div><h2><MonitorPlay size={18} /> YouTube 업로드</h2><p>한국어·영어·일본어·악기만 곡을 각각 올릴 전용 채널을 하나씩 연결합니다. 연결하지 않은 항목은 곡만 만들고 업로드하지 않습니다.</p></div></div><div className="account-list">{SONG_LANGUAGES.map((role) => { const account = draft.youtubeAccounts.find((item) => item.role === role); return <div className={`account-row ${account?.connected ? "selected" : ""}`} key={role}><div><strong>{LANGUAGE_LABELS[role]} 채널</strong><small>{account ? (account.connected ? account.channelName || account.channelId || "연결됨" : "OAuth 인증 필요") : "연결된 채널 없음"}</small></div>{account ? <button type="button" className="icon-button" onClick={() => removeAccount(account.id)} aria-label={`${LANGUAGE_LABELS[role]} 채널 연결 해제`}><Trash2 /></button> : <button type="button" className="soft-button" onClick={() => connectYoutube(role)}><Plus /> 연결</button>}</div>; })}</div><label className="form-field"><span>공개 상태</span><select value={draft.youtubePrivacyStatus} onChange={(e) => field("youtubePrivacyStatus", e.target.value as AppSettings["youtubePrivacyStatus"])}>{privacyOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label><label className="form-field"><span>업로드 후 로컬 파일</span><select value={draft.afterUpload} onChange={(e) => field("afterUpload", e.target.value as AfterUploadAction)}>{afterUploadOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select><small className={draft.afterUpload === "delete" ? "field-warn" : undefined}>{afterUploadOptions.find((option) => option.value === draft.afterUpload)?.note} 업로드에 실패한 곡과 MP3/WAV는 건드리지 않습니다.</small></label>{draft.afterUpload === "move" && <label className="form-field"><span>이동할 폴더</span><div className="path-input"><input value={draft.moveFolder} onChange={(e) => field("moveFolder", e.target.value)} placeholder="예: D:\Music-Archive" /><button type="button" aria-label="이동할 폴더 선택" onClick={chooseMoveFolder}><FolderOpen /></button></div><small>다른 드라이브도 됩니다. 폴더가 없으면 만들어 줍니다.</small></label>}</section>
-    <section className="panel settings-panel"><div className="settings-panel-heading"><div><h2>연주곡(악기만) LoRA</h2><p>악기만 곡에 쓸 LoRA와 적용할 강도를 적어 두면, 새 음악 만들기에서 그중 하나를 고를 수 있습니다. 목록의 첫 번째가 기본 선택입니다.</p></div></div>
+    <section className="panel settings-panel"><div className="settings-panel-heading"><div><h2>연주곡(악기만) LoRA</h2><p>악기만 곡에 쓸 수 있는 LoRA의 종류를 등록합니다. 새 음악 만들기에서 그중 하나를 고르고 강도를 정합니다. 목록의 첫 번째가 기본 선택입니다.</p></div></div>
       <div className="lora-list">{draft.instrumentalLoras.map((lora, index) => {
-        const missing = installedLoras !== null && lora.name.trim() !== "" && !installedLoras.includes(lora.name.trim());
+        const missing = installedLoras !== null && lora.trim() !== "" && !installedLoras.includes(lora.trim());
         return <div className="lora-item" key={index}>
           <div className="lora-row">
-            <input list="installed-loras" value={lora.name} onChange={(e) => changeLora(index, { name: e.target.value })} placeholder="SongYUE2에 설치된 LoRA 이름" aria-label={`LoRA ${index + 1} 이름`} />
-            <input className="lora-strength" type="number" min="0" max="2" step="0.1" value={lora.strength} onChange={(e) => changeLora(index, { strength: Number(e.target.value) })} aria-label={`LoRA ${index + 1} 강도`} title="강도 (0~2)" />
+            <input list="installed-loras" value={lora} onChange={(e) => changeLora(index, e.target.value)} placeholder="SongYUE2에 설치된 LoRA 이름" aria-label={`LoRA ${index + 1} 이름`} />
             <button type="button" className="icon-button" disabled={draft.instrumentalLoras.length <= 1} onClick={() => removeLora(index)} aria-label={`LoRA ${index + 1} 삭제`}><Trash2 /></button>
           </div>
           {missing && <small className="field-warn">SongYUE2에 설치되어 있지 않은 이름입니다. 이 LoRA를 고르면 LoRA 없이 만들어져 보컬이 섞일 수 있습니다.</small>}

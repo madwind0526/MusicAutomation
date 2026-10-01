@@ -149,8 +149,8 @@ export interface AppSettings {
   afterUpload: AfterUploadAction;
   moveFolder: string;
   outputRoot: string;
-  /** The LoRAs an instrumental song can use; the first is the default choice. */
-  instrumentalLoras: InstrumentalLora[];
+  /** SongYUE2 names of the LoRAs an instrumental song can use; the first is the default choice. The strength is picked per run. */
+  instrumentalLoras: string[];
 }
 
 export type AfterUploadAction = "keep" | "move" | "delete";

@@ -25,6 +25,7 @@ import { YouTubeUploader, isYouTubeVideoFile } from "./services/youtube.mjs";
 import { applyAfterUpload } from "./services/after-upload.mjs";
 import { updateLibrarySong } from "./services/library-edit.mjs";
 import { uploadLibrarySong, youtubeMetadata } from "./services/library-upload.mjs";
+import { resolveInstrumentalLora } from "./songyue/request.mjs";
 import { createUploadRegistry } from "./services/upload-registry.mjs";
 import { buildRegenerationRequest, detectTrack } from "./services/regenerate.mjs";
 import { buildSongVideo, createVideoComposer, extractAudio } from "./services/song-video.mjs";
@@ -461,7 +462,7 @@ async function handleLibraryRegenerate(id, response) {
   const song = songs.find((item) => item.id === id);
   if (!song) throw new SongYueError("해당 음악을 찾을 수 없습니다.", { code: "SONG_NOT_FOUND", status: 404 });
   if (!String(song.style ?? "").trim()) throw new SongYueError("스타일이 비어 있어 다시 만들 수 없습니다.", { code: "STYLE_REQUIRED", status: 400 });
-  const job = jobManager.enqueue(buildRegenerationRequest(song, { outputRoot, instrumentalLora: settings.instrumentalLoras[0] }));
+  const job = jobManager.enqueue(buildRegenerationRequest(song, { outputRoot, instrumentalLora: resolveInstrumentalLora({ name: settings.instrumentalLoras[0] }) }));
   sendJson(response, 202, { job: toClientJob(job) });
 }
 

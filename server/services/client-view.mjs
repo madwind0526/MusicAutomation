@@ -40,7 +40,7 @@ export function toClientSettings(settings, env = process.env) {
     // The stored value wins so the settings page reflects what was actually saved; the env var is
     // only the initial default when nothing has been chosen yet.
     outputRoot: settings.outputRoot || env.MUSIC_OUTPUT_ROOT || "",
-    instrumentalLoras: settings.instrumentalLoras.map(({ name, strength }) => ({ name, strength })),
+    instrumentalLoras: [...settings.instrumentalLoras],
   };
 }
 

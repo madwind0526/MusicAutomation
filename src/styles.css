@@ -2929,13 +2929,9 @@ input[type="range"]::-webkit-slider-thumb {
 
 .lora-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 96px auto;
+  grid-template-columns: minmax(0, 1fr) auto;
   gap: 8px;
   align-items: center;
-}
-
-.lora-strength {
-  text-align: center;
 }
 
 .lora-actions {
@@ -2989,6 +2985,34 @@ input[type="range"]::-webkit-slider-thumb {
 }
 
 .lora-row input:focus {
+  outline: none;
+  border-color: #7654a8;
+}
+
+.instrumental-lora-pick {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 84px;
+  gap: 8px;
+  align-items: end;
+}
+
+.instrumental-lora-pick label {
+  min-width: 0;
+}
+
+.instrumental-lora-pick input {
+  width: 100%;
+  min-width: 0;
+  padding: 9px 11px;
+  border: 1px solid #3b3547;
+  border-radius: var(--radius);
+  background: #1e1b25;
+  color: inherit;
+  font-size: 11.5px;
+  text-align: center;
+}
+
+.instrumental-lora-pick input:focus {
   outline: none;
   border-color: #7654a8;
 }

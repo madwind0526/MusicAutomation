@@ -10,12 +10,9 @@ import { INSTRUMENTAL_LORA } from "../songyue/request.mjs";
 // both places is harmless.
 loadEnvFile(path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", ".."));
 
-// The LoRAs an instrumental ("악기만") song can use, as SongYUE2 installed names with the strength to apply.
-// The first entry is the default choice on the create page. Both installed instrumental LoRAs are listed.
-export const DEFAULT_INSTRUMENTAL_LORAS = Object.freeze([
-  Object.freeze({ name: INSTRUMENTAL_LORA.name, strength: INSTRUMENTAL_LORA.strength }),
-  Object.freeze({ name: "instrumental", strength: 1 })
-]);
+// The LoRAs an instrumental ("악기만") song can use, as SongYUE2 installed names. Only the kinds are stored here;
+// the strength is chosen per run on the create page. The first entry is the default choice there.
+export const DEFAULT_INSTRUMENTAL_LORAS = Object.freeze([INSTRUMENTAL_LORA.name, "instrumental"]);
 
 export const DEFAULT_SETTINGS = Object.freeze({
   version: 1,
@@ -74,19 +71,16 @@ function accountId(value, index) {
 
 // A missing list means "never configured" and gets the defaults; a list that is present is kept as typed,
 // minus blank names and repeats, and never ends up empty because an instrumental song must use one.
+// Entries saved as { name, strength } by an earlier version are read back as just their name.
 function normalizeInstrumentalLoras(value) {
-  if (!Array.isArray(value)) return DEFAULT_INSTRUMENTAL_LORAS.map((item) => ({ ...item }));
-  const seen = new Set();
-  const loras = [];
+  if (!Array.isArray(value)) return [...DEFAULT_INSTRUMENTAL_LORAS];
+  const names = [];
   for (const item of value) {
-    const name = cleanString(item?.name).slice(0, 200);
-    if (!name || seen.has(name)) continue;
-    seen.add(name);
-    const strength = Number(item?.strength);
-    loras.push({ name, strength: Number.isFinite(strength) ? Math.min(2, Math.max(0, strength)) : INSTRUMENTAL_LORA.strength });
-    if (loras.length >= 20) break;
+    const name = cleanString(typeof item === "string" ? item : item?.name).slice(0, 200);
+    if (name && !names.includes(name)) names.push(name);
+    if (names.length >= 20) break;
   }
-  return loras.length ? loras : DEFAULT_INSTRUMENTAL_LORAS.map((item) => ({ ...item }));
+  return names.length ? names : [...DEFAULT_INSTRUMENTAL_LORAS];
 }
 
 export function normalizeSettings(input = {}) {

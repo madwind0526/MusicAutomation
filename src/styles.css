@@ -2915,3 +2915,80 @@ input[type="range"]::-webkit-slider-thumb {
   width: 15px;
   height: 15px;
 }
+
+/* Instrumental LoRA list in Settings and the picker under the "악기만" checkbox. */
+.lora-list {
+  display: grid;
+  gap: 8px;
+}
+
+.lora-item {
+  display: grid;
+  gap: 5px;
+}
+
+.lora-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 96px auto;
+  gap: 8px;
+  align-items: center;
+}
+
+.lora-strength {
+  text-align: center;
+}
+
+.lora-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 10px;
+}
+
+.lora-actions small {
+  color: #9b92aa;
+}
+
+.instrumental-lora {
+  display: grid;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.instrumental-lora label {
+  display: grid;
+  gap: 5px;
+  font-size: 11px;
+  color: #cfc6dd;
+}
+
+.instrumental-lora small {
+  color: #9b92aa;
+  font-size: 10.5px;
+}
+
+.link-button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: #b9a8ff;
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.lora-row input {
+  width: 100%;
+  min-width: 0;
+  padding: 9px 11px;
+  border: 1px solid #3b3547;
+  border-radius: var(--radius);
+  background: #1e1b25;
+  color: inherit;
+  font-size: 11.5px;
+}
+
+.lora-row input:focus {
+  outline: none;
+  border-color: #7654a8;
+}

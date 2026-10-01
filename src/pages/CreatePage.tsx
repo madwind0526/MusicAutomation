@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Check, ChevronDown, FileAudio, FolderOpen, LoaderCircle, RefreshCw, Shuffle, Sparkles, WandSparkles } from "lucide-react";
 import { api } from "../api";
-import type { AppSettings, GenerationJob, OutputFormat, SongLanguage, SongMode, SongTranslation, StyleOption } from "../types";
+import type { AppSettings, GenerationJob, InstrumentalLora, OutputFormat, SongLanguage, SongMode, SongTranslation, StyleOption } from "../types";
 import { LANGUAGE_LABELS, SONG_LANGUAGES } from "../types";
 import { Toggle } from "../components/Toggle";
 import { pickFolder } from "../lib/filePicker";
@@ -64,6 +64,9 @@ export function CreatePage({ settings, onJobsCreated, onOpenSettings }: CreatePa
   const [languages, setLanguages] = useState<SongLanguage[]>([...SONG_LANGUAGES]);
   // Checked: lyrics, style and translations are prepared by the start button (a topic is picked when the box is empty).
   const [random, setRandom] = useState(true);
+  // Which of the Settings list the instrumental track uses; falls back to the first (the default) if it was removed.
+  const [instLoraName, setInstLoraName] = useState("");
+  const instrumentalLora = settings.instrumentalLoras.find((lora) => lora.name === instLoraName) ?? settings.instrumentalLoras[0];
   const [baseStyle, setBaseStyle] = useState("");
   const [translations, setTranslations] = useState<SongTranslation[]>([]);
   const [working, setWorking] = useState<"lyrics" | "styles" | "submit" | "auto" | null>(null);
@@ -206,6 +209,7 @@ export function CreatePage({ settings, onJobsCreated, onOpenSettings }: CreatePa
         useLora,
         loraName,
         loraStrength,
+        instrumentalLora,
         refine,
         postProcess,
         postProcessPreset: preset,
@@ -311,6 +315,7 @@ export function CreatePage({ settings, onJobsCreated, onOpenSettings }: CreatePa
           <div className="rail-heading"><span className="eyebrow">PARAMETERS</span><h2>생성 설정</h2><p>모든 곡에 공통으로 적용됩니다.</p></div>
           <div className="setting-block"><label>곡 제목 <em>선택</em></label><input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="비워 두면 방향 요약으로 자동 생성" /></div>
           <div className="setting-block"><label>생성 모드</label><div className="select-wrap"><select value={mode} onChange={(e) => setMode(e.target.value as SongMode)}><option value="melody">Melody · 보컬 곡</option><option value="instrumental">Instrumental · 연주곡</option></select><ChevronDown /></div></div>
+          {mode === "instrumental" && <div className="setting-block"><label>연주곡 LoRA</label><InstrumentalLoraSelect loras={settings.instrumentalLoras} value={instrumentalLora?.name ?? ""} onChange={setInstLoraName} onOpenSettings={onOpenSettings} /></div>}
           <div className="setting-block inline"><div><label>LoRA 적용</label><small>추가 학습 모델을 사용합니다.</small></div><Toggle checked={useLora} onChange={setUseLora} label="LoRA 적용" /></div>
           {useLora && <div className="nested-settings"><div className="setting-block"><label>LoRA 이름</label><input value={loraName} onChange={(e) => setLoraName(e.target.value)} placeholder="사용할 LoRA 이름" /></div><div className="setting-block"><div className="range-label"><label>강도</label><b>{loraStrength.toFixed(1)}</b></div><input type="range" min="0" max="2" step="0.1" value={loraStrength} onChange={(e) => setLoraStrength(Number(e.target.value))} /><div className="range-scale"><span>0</span><span>2</span></div></div></div>}
           <div className="setting-block inline"><div><label>AI 곡 다듬기</label><small>생성 결과를 자동으로 보정합니다.</small></div><Toggle checked={refine} onChange={setRefine} label="AI 곡 다듬기" /></div>
@@ -346,6 +351,7 @@ export function CreatePage({ settings, onJobsCreated, onOpenSettings }: CreatePa
                 <em>멜로디 없는 연주곡</em>
               </label>
             </div>
+            {languages.includes("inst") && <InstrumentalLoraSelect loras={settings.instrumentalLoras} value={instrumentalLora?.name ?? ""} onChange={setInstLoraName} onOpenSettings={onOpenSettings} />}
             {extraLanguages.length > 0 && (mode === "instrumental"
               ? <small>연주곡은 가사가 없어 추가 트랙이 적용되지 않습니다.</small>
               : <small>{extraLanguages.map((item) => LANGUAGE_LABELS[item]).join(" · ")} 버전이 {count}곡씩 추가 생성됩니다.</small>)}
@@ -359,6 +365,17 @@ export function CreatePage({ settings, onJobsCreated, onOpenSettings }: CreatePa
       </aside>
     </div>
   );
+}
+
+/** Picks the LoRA the instrumental track is made with, from the list typed in Settings. */
+function InstrumentalLoraSelect({ loras, value, onChange, onOpenSettings }: { loras: InstrumentalLora[]; value: string; onChange: (name: string) => void; onOpenSettings: () => void }) {
+  if (!loras.length) return <small className="field-warn">설정에 연주곡 LoRA가 없습니다. <button type="button" className="link-button" onClick={onOpenSettings}>설정에서 추가</button></small>;
+  return <div className="instrumental-lora">
+    <label><span>연주곡 LoRA</span>
+      <span className="select-wrap"><select value={value} onChange={(event) => onChange(event.target.value)}>{loras.map((lora) => <option key={lora.name} value={lora.name}>{lora.name} · 강도 {lora.strength}</option>)}</select><ChevronDown /></span>
+    </label>
+    <small>악기만 곡에는 이 LoRA만 적용됩니다. 목록은 <button type="button" className="link-button" onClick={onOpenSettings}>설정</button>에서 바꿉니다.</small>
+  </div>;
 }
 
 /** The queue view shows these until the real job list catches up; jobId keeps them linkable. */

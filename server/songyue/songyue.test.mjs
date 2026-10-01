@@ -51,13 +51,20 @@ test("instrumental mode sends the instrumental lyric template and selects one of
   assert.equal(request.count, 3);
 });
 
-test("instrumental songs always use only the instrumental LoRA at strength 1", () => {
+test("instrumental songs always use exactly one instrumental LoRA", () => {
   const plain = normalizeGenerationRequest({ mode: "instrumental", style: "재즈" });
   assert.equal(plain.loraEnabled, true);
   assert.equal(plain.loraName, INSTRUMENTAL_LORA.name);
   assert.equal(plain.loraStrength, 1);
 
-  // A LoRA or strength the form asked for is ignored for instrumental songs.
+  // The chosen instrumental LoRA and strength are used as given; a bad strength falls back to 1.
+  const chosen = normalizeGenerationRequest({ mode: "instrumental", style: "재즈", instrumentalLora: { name: "instrumental", strength: 0.6 } });
+  assert.equal(chosen.loraName, "instrumental");
+  assert.equal(chosen.loraStrength, 0.6);
+  assert.equal(normalizeGenerationRequest({ mode: "instrumental", style: "재즈", instrumentalLora: { name: "instrumental", strength: 9 } }).loraStrength, 1);
+  assert.equal(normalizeGenerationRequest({ mode: "instrumental", style: "재즈", instrumentalLora: { name: "  " } }).loraName, INSTRUMENTAL_LORA.name);
+
+  // The ordinary LoRA fields of the form are ignored for instrumental songs.
   const overridden = normalizeGenerationRequest({ mode: "instrumental", style: "재즈", loraEnabled: false, loraName: "other", loraStrength: 0.3 });
   assert.equal(overridden.loraName, INSTRUMENTAL_LORA.name);
   assert.equal(overridden.loraStrength, 1);

@@ -75,3 +75,15 @@ test("업로드 후 처리는 알 수 없는 값이면 그냥 두기로 돌아�
   assert.equal(moved.youtube.afterUpload, "move");
   assert.equal(moved.youtube.moveFolder, "D:/Archive");
 });
+
+test("instrumental LoRAs default to both installed ones and keep the typed list", () => {
+  const defaults = normalizeSettings({});
+  assert.deepEqual(defaults.instrumentalLoras.map((item) => item.name), ["instrumental-cot-full-loras-ar_lora_inst_v3abc", "instrumental"]);
+  assert.ok(defaults.instrumentalLoras.every((item) => item.strength === 1));
+
+  const typed = normalizeSettings({ instrumentalLoras: [{ name: " my-lora ", strength: 0.5 }, { name: "my-lora", strength: 1 }, { name: "", strength: 1 }, { name: "big", strength: 9 }] });
+  assert.deepEqual(typed.instrumentalLoras, [{ name: "my-lora", strength: 0.5 }, { name: "big", strength: 2 }]);
+
+  // An emptied list would leave instrumental songs without a LoRA, so the defaults come back.
+  assert.equal(normalizeSettings({ instrumentalLoras: [] }).instrumentalLoras.length, 2);
+});

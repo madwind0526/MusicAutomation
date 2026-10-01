@@ -461,8 +461,23 @@ async function handleLibraryRegenerate(id, response) {
   const song = songs.find((item) => item.id === id);
   if (!song) throw new SongYueError("해당 음악을 찾을 수 없습니다.", { code: "SONG_NOT_FOUND", status: 404 });
   if (!String(song.style ?? "").trim()) throw new SongYueError("스타일이 비어 있어 다시 만들 수 없습니다.", { code: "STYLE_REQUIRED", status: 400 });
-  const job = jobManager.enqueue(buildRegenerationRequest(song, { outputRoot }));
+  const job = jobManager.enqueue(buildRegenerationRequest(song, { outputRoot, instrumentalLora: settings.instrumentalLoras[0] }));
   sendJson(response, 202, { job: toClientJob(job) });
+}
+
+// The LoRAs SongYUE2 has installed, so the settings page can offer real names instead of trusting a typed one.
+async function handleAdapters(response) {
+  const settings = await settingsService.load();
+  await syncSongYueUrl(settings);
+  try {
+    const reply = await fetch(`${settings.songYueApiUrl}/api/adapters`, { signal: AbortSignal.timeout(8000) });
+    if (!reply.ok) throw new Error(String(reply.status));
+    const { adapters = [] } = await reply.json();
+    sendJson(response, 200, { adapters: adapters.map((item) => ({ name: String(item.name), displayName: String(item.displayName ?? item.name), stage: item.stage ?? "" })) });
+  } catch {
+    // Unreachable is not an error for the page: it just cannot tell which names are installed.
+    sendJson(response, 200, { adapters: [], unavailable: true });
+  }
 }
 
 async function handleHealth(response) {
@@ -748,6 +763,7 @@ const server = createServer(async (request, response) => {
 
   try {
     if (pathname === "/api/health") return await handleHealth(response);
+    if (pathname === "/api/songyue/adapters" && method === "GET") return await handleAdapters(response);
     if (pathname === "/api/library" && method === "GET") return await handleLibrary(response);
     const libraryAudio = /^\/api\/library\/audio\/(.+)$/.exec(pathname);
     if (libraryAudio && method === "GET") return await handleLibraryAudio(decodeURIComponent(libraryAudio[1]), response);

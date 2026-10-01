@@ -201,6 +201,8 @@ function pickSharedSettings(input) {
     loraEnabled: Boolean(input.useLora),
     loraName: String(input.loraName ?? "").trim() || undefined,
     loraStrength: Number.isFinite(Number(input.loraStrength)) ? Number(input.loraStrength) : 0.7,
+    // Only instrumental songs read this: the one LoRA chosen for them, kept apart from the ordinary LoRA fields.
+    instrumentalLora: input.instrumentalLora,
     aiPolish: input.refine !== false,
     postprocess: input.postProcess !== false,
     postprocessPreset: String(input.postProcessPreset ?? "mastering-1"),

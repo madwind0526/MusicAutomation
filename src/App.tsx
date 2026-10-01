@@ -21,6 +21,7 @@ const defaultSettings: AppSettings = {
   afterUpload: "keep",
   moveFolder: "",
   outputRoot: "",
+  instrumentalLoras: [],
 };
 
 const titles: Record<PageId, string> = { create: "새 음악 만들기", queue: "작업 현황", library: "음악 보관함", settings: "설정" };

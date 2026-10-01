@@ -22,7 +22,7 @@ export function detectTrack(song) {
  * can be rendered again. It is marked noUpload: the user listens first and presses upload on the
  * job card, instead of the new take going straight to a public channel next to the old one.
  */
-export function buildRegenerationRequest(song, { outputRoot }) {
+export function buildRegenerationRequest(song, { outputRoot, instrumentalLora }) {
   const instrumental = isInstrumentalSong(song);
   const track = detectTrack(song);
   return {
@@ -30,6 +30,7 @@ export function buildRegenerationRequest(song, { outputRoot }) {
     lyric: instrumental ? "[Instrumental]" : song.lyrics,
     style: song.style,
     mode: instrumental ? "instrumental" : "melody",
+    ...(instrumental ? { instrumentalLora } : {}),
     count: 1,
     aiPolish: true,
     postprocess: true,

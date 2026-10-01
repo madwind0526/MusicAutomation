@@ -3,11 +3,19 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { envValue, loadEnvFile } from "../env.mjs";
 import { AFTER_UPLOAD_ACTIONS } from "./after-upload.mjs";
+import { INSTRUMENTAL_LORA } from "../songyue/request.mjs";
 
 // Loaded here as well as in index.mjs because DEFAULT_SETTINGS is built while this module is being
 // imported, which is before index.mjs's body runs. loadEnvFile is idempotent, so running it from
 // both places is harmless.
 loadEnvFile(path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", ".."));
+
+// The LoRAs an instrumental ("악기만") song can use, as SongYUE2 installed names with the strength to apply.
+// The first entry is the default choice on the create page. Both installed instrumental LoRAs are listed.
+export const DEFAULT_INSTRUMENTAL_LORAS = Object.freeze([
+  Object.freeze({ name: INSTRUMENTAL_LORA.name, strength: INSTRUMENTAL_LORA.strength }),
+  Object.freeze({ name: "instrumental", strength: 1 })
+]);
 
 export const DEFAULT_SETTINGS = Object.freeze({
   version: 1,
@@ -15,6 +23,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   // Empty means "use the platform Downloads\Music-Automation default". Stored so the setting page
   // can offer a working folder as a starting point instead of a blank field.
   outputRoot: "",
+  instrumentalLoras: DEFAULT_INSTRUMENTAL_LORAS,
   llm: {
     provider: "none",
     endpoint: "",
@@ -63,6 +72,23 @@ function accountId(value, index) {
   return normalized || `youtube-${index + 1}`;
 }
 
+// A missing list means "never configured" and gets the defaults; a list that is present is kept as typed,
+// minus blank names and repeats, and never ends up empty because an instrumental song must use one.
+function normalizeInstrumentalLoras(value) {
+  if (!Array.isArray(value)) return DEFAULT_INSTRUMENTAL_LORAS.map((item) => ({ ...item }));
+  const seen = new Set();
+  const loras = [];
+  for (const item of value) {
+    const name = cleanString(item?.name).slice(0, 200);
+    if (!name || seen.has(name)) continue;
+    seen.add(name);
+    const strength = Number(item?.strength);
+    loras.push({ name, strength: Number.isFinite(strength) ? Math.min(2, Math.max(0, strength)) : INSTRUMENTAL_LORA.strength });
+    if (loras.length >= 20) break;
+  }
+  return loras.length ? loras : DEFAULT_INSTRUMENTAL_LORAS.map((item) => ({ ...item }));
+}
+
 export function normalizeSettings(input = {}) {
   const llmInput = input.llm && typeof input.llm === "object" ? input.llm : {};
   const youtubeInput = input.youtube && typeof input.youtube === "object" ? input.youtube : {};
@@ -99,6 +125,7 @@ export function normalizeSettings(input = {}) {
     version: 1,
     songYueApiUrl: normalizeUrl(input.songYueApiUrl, DEFAULT_SETTINGS.songYueApiUrl),
     outputRoot: cleanString(input.outputRoot, DEFAULT_SETTINGS.outputRoot),
+    instrumentalLoras: normalizeInstrumentalLoras(input.instrumentalLoras),
     llm: {
       provider,
       endpoint: cleanString(llmInput.endpoint),
@@ -252,6 +279,7 @@ export class SettingsService {
     const publicSettings = normalizeSettings({
       songYueApiUrl: current.songYueApiUrl,
       outputRoot: current.outputRoot,
+      instrumentalLoras: current.instrumentalLoras,
       llm: current.llm,
       youtube: { ...current.youtube, accounts }
     });

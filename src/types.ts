@@ -65,6 +65,8 @@ export interface QueueSongRequest {
   useLora: boolean;
   loraName: string;
   loraStrength: number;
+  /** The LoRA chosen for the instrumental track(s); the ordinary LoRA fields above never apply to them. */
+  instrumentalLora?: InstrumentalLora;
   refine: boolean;
   postProcess: boolean;
   postProcessPreset: string;
@@ -128,6 +130,12 @@ export interface YoutubeAccount {
   connected: boolean;
 }
 
+/** An instrumental ("악기만") LoRA: SongYUE2 installed name and the strength to apply (0-2). */
+export interface InstrumentalLora {
+  name: string;
+  strength: number;
+}
+
 export interface AppSettings {
   songyueApiUrl: string;
   llmProvider: LlmProviderId;
@@ -141,6 +149,8 @@ export interface AppSettings {
   afterUpload: AfterUploadAction;
   moveFolder: string;
   outputRoot: string;
+  /** The LoRAs an instrumental song can use; the first is the default choice. */
+  instrumentalLoras: InstrumentalLora[];
 }
 
 export type AfterUploadAction = "keep" | "move" | "delete";

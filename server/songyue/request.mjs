@@ -6,8 +6,17 @@ import { SongYueError } from "./errors.mjs";
 export const OUTPUT_FORMATS = Object.freeze(["wav", "mp3", "mp4"]);
 export const GENERATION_MODES = Object.freeze(["melody", "instrumental"]);
 
-// SongYUE2's installed name of "instrumental cot full loras · ar_lora_inst_v3abc".
+// SongYUE2's installed name of "instrumental cot full loras · ar_lora_inst_v3abc": the LoRA an instrumental
+// song uses when the request does not name one. The choices live in Settings; this is the fallback.
 export const INSTRUMENTAL_LORA = Object.freeze({ name: "instrumental-cot-full-loras-ar_lora_inst_v3abc", strength: 1 });
+
+/** The instrumental LoRA a request asks for, or the default when it is missing or malformed. */
+export function resolveInstrumentalLora(value) {
+  const name = typeof value?.name === "string" ? value.name.trim() : "";
+  const strength = Number(value?.strength);
+  if (!name) return { ...INSTRUMENTAL_LORA };
+  return { name, strength: Number.isFinite(strength) && strength >= 0 && strength <= 2 ? strength : INSTRUMENTAL_LORA.strength };
+}
 
 const DEFAULTS = Object.freeze({
   mode: "melody",
@@ -135,12 +144,14 @@ export function normalizeGenerationRequest(input = {}) {
     });
   }
 
-  // An instrumental song always uses the instrumental LoRA, and only that one: without it the model
-  // sometimes sings. Whatever the form asked for is ignored so no instrumental song skips it.
+  // An instrumental song always uses exactly one instrumental LoRA (the one chosen in Settings and on the
+  // create page, else the default): without it the model sometimes sings. The ordinary LoRA fields of the
+  // form are ignored for it so no instrumental song skips the LoRA or stacks a second one.
   const instrumental = mode === "instrumental";
+  const instrumentalLora = instrumental ? resolveInstrumentalLora(input.instrumentalLora) : undefined;
   const loraEnabled = instrumental ? true : booleanValue(input.loraEnabled, DEFAULTS.loraEnabled, "LoRA 적용 여부");
-  const loraName = instrumental ? INSTRUMENTAL_LORA.name : optionalText(input.loraName);
-  const loraStrength = instrumental ? INSTRUMENTAL_LORA.strength : boundedNumber(input.loraStrength, DEFAULTS.loraStrength, 0, 2, "LoRA 강도");
+  const loraName = instrumental ? instrumentalLora.name : optionalText(input.loraName);
+  const loraStrength = instrumental ? instrumentalLora.strength : boundedNumber(input.loraStrength, DEFAULTS.loraStrength, 0, 2, "LoRA 강도");
   if (loraEnabled && !loraName) {
     throw new SongYueError("LoRA를 적용하려면 LoRA 이름을 입력해 주세요.", {
       code: "INVALID_REQUEST",
@@ -166,6 +177,7 @@ export function normalizeGenerationRequest(input = {}) {
     loraEnabled,
     loraName: loraEnabled ? loraName : undefined,
     loraStrength,
+    instrumentalLora,
     aiPolish: booleanValue(input.aiPolish, DEFAULTS.aiPolish, "AI 곡 다듬기 여부"),
     postprocess: booleanValue(input.postprocess, DEFAULTS.postprocess, "후처리 여부"),
     postprocessPreset: optionalText(input.postprocessPreset) ?? DEFAULTS.postprocessPreset,

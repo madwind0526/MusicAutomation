@@ -34,6 +34,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 export const api = {
   health: () => request<{ songyue: boolean; llm: boolean }>("/health"),
+  getAdapters: () => request<{ adapters: { name: string; displayName: string; stage: string }[]; unavailable?: boolean }>("/songyue/adapters"),
   generateLyrics: (direction: string, mode: string) =>
     request<{ lyrics: string; title: string; styles: StyleOption[] }>("/lyrics/generate", {
       method: "POST",

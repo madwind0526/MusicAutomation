@@ -60,7 +60,10 @@ export function CreatePage({ settings, onJobsCreated, onOpenSettings }: CreatePa
   const [outputRoot, setOutputRoot] = useState(settings.outputRoot);
   const [count, setCount] = useState(1);
   const [uploadAfter, setUploadAfter] = useState(true);
-  const [languages, setLanguages] = useState<SongLanguage[]>(["ko"]);
+  // All four tracks start checked: one click makes a Korean, English, Japanese and instrumental version.
+  const [languages, setLanguages] = useState<SongLanguage[]>([...SONG_LANGUAGES]);
+  // Checked: lyrics, style and translations are prepared by the start button (a topic is picked when the box is empty).
+  const [random, setRandom] = useState(true);
   const [baseStyle, setBaseStyle] = useState("");
   const [translations, setTranslations] = useState<SongTranslation[]>([]);
   const [working, setWorking] = useState<"lyrics" | "styles" | "submit" | "auto" | null>(null);
@@ -227,6 +230,12 @@ export function CreatePage({ settings, onJobsCreated, onOpenSettings }: CreatePa
     await runSubmit(currentForm());
   }
 
+  // One start button for both paths: random prepares everything first, manual uses what is on screen.
+  async function start() {
+    if (random) await makeRandom();
+    else await submit();
+  }
+
   async function chooseOutputRoot() {
     const picked = await pickFolder("저장 폴더 선택");
     if (picked) setOutputRoot(picked);
@@ -240,7 +249,7 @@ export function CreatePage({ settings, onJobsCreated, onOpenSettings }: CreatePa
           <h1>어떤 음악을 만들까요?</h1>
           <p>
             아이디어를 입력하면 가사와 스타일을 준비하고, 선택한 설정으로 음악을 자동 생성합니다.<br className="heading-break" />
-            방향을 비워 두면 랜덤 버튼이 주제를 골라 업로드까지 진행합니다.
+            랜덤하게 만들기를 체크하면 "생성 시작" 한 번으로 주제·가사·스타일 준비부터 업로드까지 진행합니다.
           </p>
         </div>
 
@@ -248,14 +257,10 @@ export function CreatePage({ settings, onJobsCreated, onOpenSettings }: CreatePa
           <div className="step-title">
             <span>1</span>
             <div><h2>노래의 방향</h2><p>장면, 감정, 이야기, 원하는 보컬을 자유롭게 적어 주세요.</p></div>
-            <button
-              className="random-button"
-              onClick={makeRandom}
-              disabled={working !== null}
-              title="방향이 비어 있으면 주제를 고르고, 가사·스타일·번역까지 준비합니다. 노래는 아래에서 만듭니다."
-            >
-              {working === "auto" ? <LoaderCircle className="spin" /> : <Shuffle />} 랜덤하게 만들기
-            </button>
+            <label className={`random-toggle${random ? " active" : ""}`} title="체크하면 시작할 때 가사·스타일·번역을 자동으로 준비합니다. 방향이 비어 있으면 주제도 랜덤으로 고릅니다.">
+              <input type="checkbox" checked={random} disabled={working !== null} onChange={(event) => setRandom(event.target.checked)} />
+              <Shuffle /> 랜덤하게 만들기
+            </label>
           </div>
           <textarea value={direction} onChange={(event) => setDirection(event.target.value)} rows={5} placeholder="예: 늦은 밤 드라이브를 하며 지난 사랑을 떠올리는 몽환적인 노래. 여성 보컬, 서정적이지만 후렴은 힘차게..." />
           <div className="direction-tools">
@@ -263,7 +268,7 @@ export function CreatePage({ settings, onJobsCreated, onOpenSettings }: CreatePa
               <button className={mode === "melody" ? "active" : ""} onClick={() => setMode("melody")}>보컬 곡</button>
               <button className={mode === "instrumental" ? "active" : ""} onClick={() => setMode("instrumental")}>연주곡</button>
             </div>
-            <button className="soft-button" onClick={makeLyrics} disabled={working !== null || !direction.trim()}>
+            <button className="soft-button" onClick={makeLyrics} disabled={working !== null || !direction.trim() || random} title={random ? "랜덤하게 만들기를 끄면 직접 가사를 만들 수 있습니다." : undefined}>
               {working === "lyrics" ? <LoaderCircle className="spin" /> : <WandSparkles />} {mode === "instrumental" ? "연주곡 구성 준비" : "AI 가사 만들기"}
             </button>
           </div>
@@ -314,7 +319,7 @@ export function CreatePage({ settings, onJobsCreated, onOpenSettings }: CreatePa
           <div className="setting-block"><label>출력 형식</label>{skipsUpload && <small className="field-warn">MP3/WAV는 YouTube에 올릴 수 없어 자동 업로드가 건너뛰어집니다. 업로드하려면 MP4를 선택하세요.</small>}<div className="format-picker">{(["wav", "mp3", "mp4"] as OutputFormat[]).map((item) => <button key={item} className={format === item ? "active" : ""} onClick={() => setFormat(item)}>{item.toUpperCase()}{item === "mp4" && <small>영상</small>}</button>)}</div></div>
           <div className="setting-block"><label>저장 폴더</label><div className="path-input"><input value={outputRoot} onChange={(e) => setOutputRoot(e.target.value)} placeholder="기본: 프로젝트의 output 폴더" /><button type="button" aria-label="저장 폴더 선택" onClick={chooseOutputRoot}><FolderOpen /></button></div><small>저장 위치: {`{폴더}\\YYMMDD-일련 번호.${format}`} (가사·스타일 txt 포함)</small></div>
           <div className="setting-block"><label>만들 곡 수</label><div className="number-stepper"><button onClick={() => setCount(Math.max(1, count - 1))}>−</button><input type="number" min="1" max="100" value={count} onChange={(e) => setCount(Math.min(100, Math.max(1, Number(e.target.value))))} /><button onClick={() => setCount(Math.min(100, count + 1))}>＋</button></div></div>
-          <div className="upload-summary"><div><span>YouTube 자동 업로드</span>{!uploadAfter && <b>꺼짐</b>}</div>{languages.filter((language) => mode === "melody" || language === "ko").map((language) => { const channel = channelFor(language); return <p key={language}>{LANGUAGE_LABELS[language]} → {channel ? channel.channelName : "채널 연결 안 됨 (업로드 안 함)"}</p>; })}<label className="upload-hold"><input type="checkbox" checked={!uploadAfter} onChange={(event) => setUploadAfter(!event.target.checked)} /> 업로드하지 않고 만들기만 하기</label><button onClick={onOpenSettings}>계정 설정</button></div>
+          <div className="upload-summary"><div><span>YouTube 업로드 채널</span>{!uploadAfter && <b>업로드 안 함</b>}</div>{languages.filter((language) => mode === "melody" || language === "ko").map((language) => { const channel = channelFor(language); return <p key={language}>{LANGUAGE_LABELS[language]} → {channel ? channel.channelName : "채널 연결 안 됨 (업로드 안 함)"}</p>; })}<label className="upload-hold"><input type="checkbox" checked={uploadAfter} onChange={(event) => setUploadAfter(event.target.checked)} /> 만든 뒤 YouTube에 자동 업로드</label><button onClick={onOpenSettings}>계정 설정</button></div>
           <div className="setting-block">
             <label>배치 생성 <em>{languages.length}개 · 총 {trackCount * count}곡</em></label>
             <p className="setting-help">체크한 것마다 곡 수만큼 만들고, 각각 전용 YouTube 채널에 올립니다.</p>
@@ -348,8 +353,8 @@ export function CreatePage({ settings, onJobsCreated, onOpenSettings }: CreatePa
         </div>
         <div className="rail-footer">
           {message && <p className="form-message">{message}</p>}
-          <button className="primary-button generate-button" onClick={submit} disabled={working !== null || !styles.length}>{working === "submit" ? <LoaderCircle className="spin" /> : <FileAudio />} {trackCount * count}곡 생성 시작</button>
-          <p>언어마다 연결된 전용 채널에 각각 업로드합니다.</p>
+          <button className="primary-button generate-button" onClick={start} disabled={working !== null || (!random && !styles.length)}>{working === "submit" ? <LoaderCircle className="spin" /> : <FileAudio />} {trackCount * count}곡 생성 시작</button>
+          <p>{uploadAfter ? "언어마다 연결된 전용 채널에 각각 업로드합니다." : "업로드하지 않고 만들기만 합니다."}</p>
         </div>
       </aside>
     </div>

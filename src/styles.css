@@ -2887,3 +2887,31 @@ input[type="range"]::-webkit-slider-thumb {
   border-radius: 8px;
   background: #0f0d14;
 }
+
+/* "Random" checkbox in the direction panel heading; the start button in the rail does the work. */
+.random-toggle {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 36px;
+  padding: 0 13px;
+  border: 1px solid #4a3c5b;
+  border-radius: 7px;
+  background: #1d1826;
+  color: #d9d1e6;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.random-toggle.active {
+  border-color: #7c6af7;
+  background: #261f3d;
+  color: #fff;
+}
+
+.random-toggle svg {
+  width: 15px;
+  height: 15px;
+}

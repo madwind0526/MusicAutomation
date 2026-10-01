@@ -12,7 +12,7 @@ import {
   nextSerialFromNames,
   sidecarFileName,
 } from "./output-path.mjs";
-import { buildSongYuePayload, normalizeGenerationRequest, readInstrumentalLyric } from "./request.mjs";
+import { INSTRUMENTAL_LORA, buildSongYuePayload, normalizeGenerationRequest, readInstrumentalLyric } from "./request.mjs";
 import { SongYueError } from "./errors.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -49,6 +49,25 @@ test("instrumental mode sends the instrumental lyric template and selects one of
   assert.equal(request.style, "앰비언트");
   assert.equal(request.styleIndex, 2);
   assert.equal(request.count, 3);
+});
+
+test("instrumental songs always use only the instrumental LoRA at strength 1", () => {
+  const plain = normalizeGenerationRequest({ mode: "instrumental", style: "재즈" });
+  assert.equal(plain.loraEnabled, true);
+  assert.equal(plain.loraName, INSTRUMENTAL_LORA.name);
+  assert.equal(plain.loraStrength, 1);
+
+  // A LoRA or strength the form asked for is ignored for instrumental songs.
+  const overridden = normalizeGenerationRequest({ mode: "instrumental", style: "재즈", loraEnabled: false, loraName: "other", loraStrength: 0.3 });
+  assert.equal(overridden.loraName, INSTRUMENTAL_LORA.name);
+  assert.equal(overridden.loraStrength, 1);
+
+  const payload = buildSongYuePayload(plain, { folder: "C:\\Music", fileName: "0001.mp4" });
+  assert.equal(payload.loraName, INSTRUMENTAL_LORA.name);
+  assert.equal(payload.loraStrength, 1);
+
+  // Songs with vocals keep whatever the form chose.
+  assert.equal(normalizeGenerationRequest({ lyric: "가사", style: "스타일" }).loraEnabled, false);
 });
 
 test("invalid LoRA configuration is rejected", () => {

@@ -11,6 +11,7 @@ const PROVIDER_TO_SERVER = {
   "openai-compatible": "openai",
   // CLI providers keep their own id on both sides - no translation needed.
   "claude-cli": "claude-cli",
+  "codex-cli": "codex-cli",
   "opencode-cli": "opencode-cli",
 };
 

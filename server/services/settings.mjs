@@ -37,9 +37,9 @@ export const DEFAULT_SETTINGS = Object.freeze({
   }
 });
 
-// "claude-cli" and "opencode-cli" run the CLI the user is already signed in to, so they need no
-// endpoint and no API key - only the command on PATH.
-const PROVIDERS = new Set(["none", "ollama", "anthropic", "openai", "gemini", "claude-cli", "opencode-cli"]);
+// CLI providers run the command the user is already signed in to, so they need no endpoint or API
+// key - only the matching command on PATH.
+const PROVIDERS = new Set(["none", "ollama", "anthropic", "openai", "gemini", "claude-cli", "codex-cli", "opencode-cli"]);
 const PRIVACY_STATUSES = new Set(["private", "unlisted", "public"]);
 
 // Each upload channel is bound to exactly one song track: the Korean, English and Japanese vocal

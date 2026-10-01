@@ -1,4 +1,4 @@
-import assert from "node:assert/strict";
+﻿import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
 import {
@@ -15,25 +15,32 @@ import {
   translateLyrics,
 } from "./llm.mjs";
 import { instrumentalLyricPath } from "../songyue/request.mjs";
+import { askCodexCli, CLI_PROVIDERS, isCliProvider, isCommandInstalled } from "./llm-cli.mjs";
 
-// One style per song for now, in the English format the user approved.
+// Several styles per song, all in the English format the user approved. They have to differ in genre,
+// because the caller draws one of them at random instead of always taking the first.
 const APPROVED_STYLE =
   "Style: Korean acoustic folk ballad with warm vocals, Fingerstyle acoustic guitar and light percussion create a gentle, storytelling atmosphere, " +
   "Vocals are intimate, natural, with spoken-like delivery in the intro, Tempo medium-slow, emphasizing sincerity and simplicity, " +
   "Mood: nostalgic, reflective, like sharing quiet thoughts while walking around a lake";
 
-const styles = {
-  styles: [
-    {
-      id: "style-1",
-      genre: "Acoustic Folk",
-      name: "Acoustic Folk Ballad",
+const STYLE_GENRES = ["Acoustic Folk", "Jazz Pop", "City Pop", "Lo-fi R&B", "Indie Rock"];
+
+/** A complete answer holding STYLE_COUNT alternatives, so the random draw has something to choose from. */
+function styleSet(prompt = APPROVED_STYLE, genres = STYLE_GENRES) {
+  return {
+    styles: genres.slice(0, STYLE_COUNT).map((genre, index) => ({
+      id: `style-${index + 1}`,
+      genre,
+      name: `${genre} take ${index + 1}`,
       description: "Fingerstyle guitar and a close, storytelling vocal.",
       tags: ["92 BPM", "Warm"],
-      prompt: APPROVED_STYLE,
-    },
-  ],
-};
+      prompt,
+    })),
+  };
+}
+
+const styles = styleSet();
 
 test("멜로디 모드는 한국어 가사와 스타일을 만든다", async () => {
   const responses = [JSON.stringify({ title: "밤의 편지", lyrics: "[Verse]\n창가에 별빛이 내려와" }), JSON.stringify(styles)];
@@ -47,7 +54,7 @@ test("멜로디 모드는 한국어 가사와 스타일을 만든다", async () 
 test("연주곡 모드는 산문 가사 대신 data/instrumental-lyric.txt 템플릿을 쓴다", async () => {
   const responses = [
     JSON.stringify({ title: "새벽 항해", instrumentalPrompt: "Ambient piano, evolving strings, gentle percussion" }),
-    JSON.stringify({ styles: [{ id: "style-1", genre: "Ambient", name: "Felt", prompt: "Style: minimal ambient piano piece with solo felt piano, Felt piano carries the melody over soft pads, Tempo slow, Mood: warm" }] })
+    JSON.stringify({ styles: Array.from({ length: STYLE_COUNT }, (_, index) => ({ id: `style-${index + 1}`, genre: `Ambient ${index + 1}`, name: `Felt ${index + 1}`, prompt: "Style: minimal ambient piano piece with solo felt piano, Felt piano carries the melody over soft pads, Tempo slow, Mood: warm" })) })
   ];
   const client = { complete: async () => responses.shift() };
   const result = await generateLyricsAndStyles({ direction: "새벽 바다", mode: "instrumental" }, client);
@@ -90,15 +97,15 @@ test("연주곡 모드에서 가사 기반 스타일 재생성을 거부한다",
   );
 });
 
-test("스타일은 하나만 만든다", async () => {
-  assert.equal(STYLE_COUNT, 1);
+test("요청한 개수만큼 장르가 서로 다른 스타일을 만든다", async () => {
+  assert.equal(STYLE_COUNT, 5);
   const result = await generateStylesForLyrics({ direction: "그리움", lyrics: "[Verse]" }, { complete: async () => JSON.stringify(styles) });
-  assert.equal(result.styles.length, 1);
-  assert.equal(result.styles[0].prompt, APPROVED_STYLE);
+  assert.equal(result.styles.length, STYLE_COUNT);
+  assert.equal(new Set(result.styles.map((style) => style.genre)).size, STYLE_COUNT, "같은 장르를 두 번 주지 않는다");
 });
 
-test("여러 개를 돌려주는 응답은 하나로 줄어들지 않고 오류가 난다", async () => {
-  // Four at a time was too much, so the count is a hard contract rather than a preference.
+test("요청한 개수와 다르면 오류가 난다", async () => {
+  // Fewer than asked for is just as wrong as more, so the count stays a hard contract.
   const four = { styles: [0, 1, 2, 3].map((index) => ({ genre: `Genre ${index}`, prompt: APPROVED_STYLE })) };
   await assert.rejects(
     () => generateStylesForLyrics({ direction: "그리움", lyrics: "[Verse]" }, { complete: async () => JSON.stringify(four) }),
@@ -117,8 +124,23 @@ function stubComplete(responses, log) {
   };
 }
 
-test("fallback 순서는 Claude CLI, OpenCode CLI, Ollama 이다", () => {
-  assert.deepEqual(LLM_FALLBACK_ORDER, ["claude-cli", "opencode-cli", "ollama"]);
+test("fallback 순서는 Claude CLI, Codex CLI, OpenCode CLI, Ollama 이다", () => {
+  assert.deepEqual(LLM_FALLBACK_ORDER, ["claude-cli", "codex-cli", "opencode-cli", "ollama"]);
+});
+
+test("Codex CLI는 stdin, 읽기 전용, ephemeral 모드로 실행한다", async () => {
+  let call;
+  const output = await askCodexCli("system instruction", "user request", {
+    model: "test-model",
+    spawnImpl: async (command, args, options) => {
+      call = { command, args, options };
+      return "```json\n{\"ok\":true}\n```";
+    },
+  });
+  assert.equal(call.command, "codex");
+  assert.deepEqual(call.args, ["exec", "--ephemeral", "--sandbox", "read-only", "--skip-git-repo-check", "--color", "never", "--model", "test-model", "-"]);
+  assert.equal(call.options.stdin, "system instruction\n\nuser request");
+  assert.equal(output, '{"ok":true}');
 });
 
 function chain(providers, complete) {
@@ -146,7 +168,15 @@ test("설정에서 고른 제공자가 fallback 체인보다 먼저 온다", () 
 test("none 은 fallback 체인만 사용한다", () => {
   const client = createFallbackLlmClient({ provider: "none" });
   assert.equal(client.providers[0], "claude-cli");
-  assert.equal(client.providers.includes("opencode-cli"), true);
+  // The chain only holds providers whose client could actually be built, and a CLI provider is
+  // skipped when its binary is missing from PATH. Asserting codex-cli by name would make this test
+  // fail on any machine without the Codex CLI installed, so check every usable CLI instead.
+  for (const provider of LLM_FALLBACK_ORDER) {
+    if (!isCliProvider(provider)) continue;
+    const installed = isCommandInstalled(CLI_PROVIDERS[provider].command);
+    assert.equal(client.providers.includes(provider), installed, `${provider}: installed=${installed}`);
+  }
+  assert.equal(client.providers.includes("ollama"), false);
 });
 
 test("설정에서 고른 제공자가 체인에 이미 있으면 중복하지 않는다", () => {
@@ -245,7 +275,7 @@ test("스타일 요청도 영어 지시로 나간다", async () => {
   await generateStylesForLyrics({ direction: "그리움", title: "손에 든 사람", lyrics: "[Verse]\n가사" }, client);
 
   assert.equal(/[\uac00-\ud7a3]/.test(asked[0].system), false);
-  assert.match(asked[0].user, /Create 1 style that suits/);
+  assert.match(asked[0].user, new RegExp(`Create ${STYLE_COUNT} styles that suit`));
   assert.match(asked[0].user, /Original direction:/);
   assert.match(asked[0].user, /Song title:/);
 });
@@ -262,7 +292,8 @@ test("스타일 프롬프트가 승인된 형식과 길이를 안내한다", asy
 
   assert.match(system, /Aim for about 355 characters/);
   assert.match(system, /"prompt" in English/i);
-  assert.match(system, /Put exactly 1 style/);
+  assert.match(system, new RegExp(`Put exactly ${STYLE_COUNT} styles`));
+  assert.match(system, /never give the same genre twice/);
   for (const label of ["Style:", "Vocals are", "Tempo", "Mood:"]) {
     assert.ok(system.includes(label), `system prompt 에 ${label} 안내가 없음`);
   }
@@ -274,14 +305,14 @@ test("코드펜스와 뒤에 붙은 설명이 있어도 JSON을 읽는다", asyn
   // as one broken object and surface as a style count error.
   const messy = "```json\n" + JSON.stringify(styles) + "\n```\n\n위 스타일이 요청하신 방향에 가장 잘 맞습니다.";
   const result = await generateStylesForLyrics({ direction: "그리움", lyrics: "[Verse]" }, { complete: async () => messy });
-  assert.equal(result.styles.length, 1);
+  assert.equal(result.styles.length, STYLE_COUNT);
   assert.equal(result.styles[0].genre, "Acoustic Folk");
 });
 
 test("설명이 앞에 붙어 있어도 JSON을 읽는다", async () => {
   const prefixed = "Here is the style:\n```\n" + JSON.stringify(styles) + "\n```";
   const result = await generateStylesForLyrics({ direction: "그리움", lyrics: "[Verse]" }, { complete: async () => prefixed });
-  assert.equal(result.styles.length, 1);
+  assert.equal(result.styles.length, STYLE_COUNT);
 });
 
 test("기준보다 조금 긴 프롬프트는 그대로 받아들인다", async () => {
@@ -291,7 +322,7 @@ test("기준보다 조금 긴 프롬프트는 그대로 받아들인다", async 
   assert.ok(slightlyLong.length <= MAX_STYLE_PROMPT_CHARS);
 
   let calls = 0;
-  const client = { complete: async () => { calls += 1; return JSON.stringify({ styles: [{ genre: "Acoustic Folk", prompt: slightlyLong }] }); } };
+  const client = { complete: async () => { calls += 1; return JSON.stringify(styleSet(slightlyLong, ["Acoustic Folk", "Jazz Pop", "City Pop", "Lo-fi R&B", "Indie Rock"])); } };
   const result = await generateStylesForLyrics({ direction: "그리움", lyrics: "[Verse]" }, client);
 
   assert.equal(calls, 1, "재시도하지 않는다");
@@ -305,7 +336,7 @@ test("실제로 지나치게 긴 프롬프트만 잘라서라도 막지 않는�
   const client = {
     complete: async (system, user) => {
       asked.push(user);
-      return JSON.stringify({ styles: [{ genre: "Acoustic Folk", prompt: runaway }] });
+      return JSON.stringify(styleSet(runaway, ["Acoustic Folk", "Jazz Pop", "City Pop", "Lo-fi R&B", "Indie Rock"]));
     }
   };
 
@@ -317,9 +348,11 @@ test("실제로 지나치게 긴 프롬프트만 잘라서라도 막지 않는�
   assert.match(asked.at(-1), /\d+ characters, over the \d+ limit/);
   // The reported length is the trimmed prompt the module measured, so compare against that.
   assert.ok(asked.at(-1).includes(String(runaway.trim().length)), "실제 길이가 안내에 포함되어야 한다");
-  assert.equal(result.styles.length, 1);
-  assert.ok(result.styles[0].prompt.length <= MAX_STYLE_PROMPT_CHARS, `잘린 뒤 길이 ${result.styles[0].prompt.length}`);
-  assert.ok(result.styles[0].prompt.endsWith("."), "문장이 중간에 잘리지 않도록 마침표로 끝난다");
+  assert.equal(result.styles.length, STYLE_COUNT);
+  for (const style of result.styles) {
+    assert.ok(style.prompt.length <= MAX_STYLE_PROMPT_CHARS, `잘린 뒤 길이 ${style.prompt.length}`);
+    assert.ok(style.prompt.endsWith("."), "문장이 중간에 잘리지 않도록 마침표로 끝난다");
+  }
 });
 
 test("재시도 횟수는 상한이 있다", async () => {
@@ -327,12 +360,12 @@ test("재시도 횟수는 상한이 있다", async () => {
   const client = {
     complete: async () => {
       calls += 1;
-      return JSON.stringify({ styles: [{ genre: "G", prompt: `${APPROVED_STYLE} ${"padding ".repeat(40)}` }] });
+      return JSON.stringify(styleSet(`${APPROVED_STYLE} ${"padding ".repeat(40)}`, ["G1", "G2", "G3", "G4", "G5"]));
     }
   };
   const result = await generateStylesForLyrics({ direction: "그리움", lyrics: "[Verse]" }, client);
   assert.ok(calls >= 2 && calls <= 3, `호출 ${calls}번은 상한을 넘지 않아야 한다`);
-  assert.equal(result.styles.length, 1);
+  assert.equal(result.styles.length, STYLE_COUNT);
 });
 
 test("이미 한도 안인 프롬프트는 그대로 둔다", async () => {
@@ -352,7 +385,7 @@ test("잘못된 첫 응답은 재시도로 복구된다", async () => {
   };
   const result = await generateStylesForLyrics({ direction: "그리움", lyrics: "[Verse]" }, client);
   assert.equal(calls, 2);
-  assert.equal(result.styles.length, 1);
+  assert.equal(result.styles.length, STYLE_COUNT);
 });
 
 test("응답을 전혀 읽을 수 없으면 모델의 실패를 그대로 알린다", async () => {
@@ -371,7 +404,7 @@ test("응답을 전혀 읽을 수 없으면 모델의 실패를 그대로 알린
 });
 
 test("장르나 프롬프트가 비어 있으면 오류로 알린다", async () => {
-  const incomplete = { styles: [{ genre: "Acoustic Folk", prompt: "" }] };
+  const incomplete = styleSet("", STYLE_GENRES);
   await assert.rejects(
     () => generateStylesForLyrics({ direction: "그리움", lyrics: "[Verse]" }, { complete: async () => JSON.stringify(incomplete) }),
     (error) => error.code === "LLM_STYLE_FIELD_MISSING",
@@ -431,12 +464,16 @@ test("라벨만 다른 스타일 문구도 같은 형식으로 고친다", () =>
 
 // ---------- instrumental styles carry no vocals; translations keep no Hangul ----------
 
-const VOCAL_STYLE = {
-  styles: [{ id: "style-1", genre: "Indie pop", name: "Duet", prompt: "Style: acoustic indie pop duet ballad, Vocals are male and female, soft, Tempo slow, Mood: warm" }],
-};
-const CLEAN_STYLE = {
-  styles: [{ id: "style-1", genre: "Ambient", name: "Felt", prompt: "Style: minimal ambient piano piece with solo felt piano, Felt piano carries the melody over soft pads, Tempo slow, Mood: warm" }],
-};
+const VOCAL_PROMPT = "Style: acoustic indie pop duet ballad, Vocals are male and female, soft, Tempo slow, Mood: warm";
+const CLEAN_PROMPT = "Style: minimal ambient piano piece with solo felt piano, Felt piano carries the melody over soft pads, Tempo slow, Mood: warm";
+
+/** Five of the same prompt, so a test can vary how many of them name vocals. */
+function instrumentalSet(prompt) {
+  return styleSet(prompt, ["Ambient", "Ambient", "Ambient", "Ambient", "Ambient"]).styles.map((style) => ({ ...style, name: `Felt ${style.id}` }));
+}
+
+const VOCAL_STYLE = { styles: instrumentalSet(VOCAL_PROMPT) };
+const CLEAN_STYLE = { styles: instrumentalSet(CLEAN_PROMPT) };
 
 function instrumentalClient(styleAnswers) {
   const seen = [];
@@ -457,7 +494,19 @@ test("연주곡 스타일에 보컬 표현이 있으면 거절하고 다시 만�
   const result = await generateLyricsAndStyles({ direction: "듀엣이 부르는 겨울 노래", mode: "instrumental" }, client);
 
   assert.equal(/vocal|voice|singer|male|female|duet/i.test(result.styles[0].prompt), false, "the accepted style never names vocals");
-  assert.equal(client.seen.filter((user) => user.includes("Create 1 style")).length, 2);
+  assert.equal(client.seen.filter((user) => user.includes(`Create ${STYLE_COUNT} styles`)).length, 2);
+});
+
+test("보컬 스타일 일부만 거르고 남은 것은 그대로 쓴다", async () => {
+  // Dropping every style because one slipped would waste an otherwise fine answer, so the survivors
+  // are kept without asking the model again.
+  const mixed = { styles: [...instrumentalSet(VOCAL_PROMPT).slice(0, 2), ...instrumentalSet(CLEAN_PROMPT).slice(2)] };
+  const client = instrumentalClient([mixed]);
+  const result = await generateLyricsAndStyles({ direction: "듀엣이 부르는 겨울 노래", mode: "instrumental" }, client);
+
+  assert.equal(result.styles.length, 3, "보컬을 말한 두 개만 빠진다");
+  assert.ok(result.styles.every((style) => !/vocal|voice|singer|male|female|duet/i.test(style.prompt)));
+  assert.equal(client.seen.filter((user) => user.includes(`Create ${STYLE_COUNT} styles`)).length, 1, "다시 요청하지 않는다");
 });
 
 test("연주곡 스타일 요청은 보컬 항목 없이 악기만 쓰게 하고 방향 속 가수 표현은 무시하게 한다", async () => {
@@ -474,13 +523,13 @@ test("연주곡 스타일 요청은 보컬 항목 없이 악기만 쓰게 하고
 });
 
 test("Vocals are absent 같은 부정 표현도 악기만 스타일에서는 거절한다", async () => {
-  const absent = { styles: [{ id: "style-1", genre: "Ambient", name: "Felt", prompt: "Style: ambient piano, Vocals are absent, Tempo slow, Mood: warm" }] };
-  const noSinging = { styles: [{ id: "style-1", genre: "Ambient", name: "Felt", prompt: "Style: ambient piano with no singing, Tempo slow, Mood: warm" }] };
+  const absent = { styles: instrumentalSet("Style: ambient piano, Vocals are absent, Tempo slow, Mood: warm") };
+  const noSinging = { styles: instrumentalSet("Style: ambient piano with no singing, Tempo slow, Mood: warm") };
   const client = instrumentalClient([absent, noSinging, CLEAN_STYLE]);
   const result = await generateLyricsAndStyles({ direction: "비 오는 창가", mode: "instrumental" }, client);
 
   assert.equal(result.styles[0].prompt, CLEAN_STYLE.styles[0].prompt);
-  assert.equal(client.seen.filter((user) => user.includes("Create 1 style")).length, 3);
+  assert.equal(client.seen.filter((user) => user.includes(`Create ${STYLE_COUNT} styles`)).length, 3);
 });
 
 test("연주곡 스타일이 계속 보컬을 말하면 오류로 알린다", async () => {

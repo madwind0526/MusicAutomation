@@ -90,11 +90,12 @@ stop.bat       :: 4312/5181 과 이 앱의 Electron/Node 프로세스만 종료�
 | 값 | 필요한 것 |
 |----|-----------|
 | `claude-cli` | 이 PC에 로그인된 Claude CLI. API 키 불필요 |
+| `codex-cli` | 이 PC에서 ChatGPT에 로그인된 Codex CLI. API 키 불필요 |
 | `opencode-cli` | 이 PC에 로그인된 OpenCode CLI. API 키 불필요 |
 | `ollama` | `LLM_ENDPOINT`와 `LLM_MODEL` 필수 |
 | `anthropic` / `openai` / `gemini` | `LLM_API_KEY` 또는 `LLM_API_KEY_ENV` |
 
-`claude-cli` → `opencode-cli` → `ollama` 순서로 실패하면 다음 제공자로 넘어갑니다. 설정에서 고른 제공자가 체인 맨 앞에 오며, endpoint나 model이 비어 있으면 체인에서 자동으로 빠집니다.
+`claude-cli` → `codex-cli` → `opencode-cli` → `ollama` 순서로 실패하면 다음 제공자로 넘어갑니다. 설정에서 고른 제공자가 체인 맨 앞에 오며, endpoint나 model이 비어 있으면 체인에서 자동으로 빠집니다. Codex CLI는 프로젝트 파일과 분리된 임시 폴더에서 읽기 전용·ephemeral 모드로 실행됩니다.
 
 ## YouTube 설정
 

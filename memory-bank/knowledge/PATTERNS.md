@@ -1,7 +1,7 @@
 ﻿# Patterns
 
 ## LLM 제공자 fallback 체인
-`server/services/llm.mjs` — 설정에서 고른 제공자를 체인 맨 앞에 놓고, 나머지는 Claude CLI → OpenCode CLI → Ollama 순으로 시도한다. 각 제공자는 endpoint/model이 비어 있으면 체인에서 자동 제외되고, 이미 체인에 있는 제공자는 중복 추가하지 않는다. 실패 시 전환 사유를 콜백으로 알리고, 전부 실패하면 각 제공자의 실패 사유를 모아 함께 보고한다.
+`server/services/llm.mjs` — 설정에서 고른 제공자를 체인 맨 앞에 놓고, 나머지는 Claude CLI → Codex CLI → OpenCode CLI → Ollama 순으로 시도한다. 각 제공자는 endpoint/model이 비어 있으면 체인에서 자동 제외되고, 이미 체인에 있는 제공자는 중복 추가하지 않는다. 실패 시 전환 사유를 콜백으로 알리고, 전부 실패하면 각 제공자의 실패 사유를 모아 함께 보고한다. Codex는 `codex exec`에 프롬프트를 stdin으로 넘기며, OS 임시 폴더에서 `--sandbox read-only --ephemeral --skip-git-repo-check`로 실행해 작사 요청이 프로젝트 파일이나 세션을 변경하지 않게 한다(`server/services/llm-cli.mjs`).
 
 ## 모델 지시문은 영어, 결과물은 한국어
 가사/스타일/번역 프롬프트 전부 "모델에 보내는 지시는 영어로만, 생성되는 가사는 한국어로" 원칙을 지킨다 (`server/services/llm.mjs` 테스트에 명시). 새 LLM 기능을 추가할 때도 이 분리를 유지할 것.

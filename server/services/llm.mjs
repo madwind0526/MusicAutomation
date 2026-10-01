@@ -161,10 +161,10 @@ export function createLlmClient(config, fetchImpl = globalThis.fetch) {
 
 // Every prompt sent to a model is in English, so the instructions stay unambiguous. Only the
 // output the user reads or hears is Korean: the title and the lyrics.
-// The provider order the user asked for: Claude CLI first, then OpenCode CLI, then a local Ollama.
+// The provider order the user asked for: Claude CLI, Codex CLI, OpenCode CLI, then local Ollama.
 // Each one is only used if it is actually usable, so a missing CLI or a stopped Ollama is skipped
 // silently instead of surfacing as an error.
-export const LLM_FALLBACK_ORDER = ["claude-cli", "opencode-cli", "ollama"];
+export const LLM_FALLBACK_ORDER = ["claude-cli", "codex-cli", "opencode-cli", "ollama"];
 
 /**
  * Builds a client that tries each provider in turn and returns the first answer that works.
@@ -251,15 +251,16 @@ const STYLE_FORMAT_EXAMPLE =
   "Vocals are intimate, natural, with spoken-like delivery in the intro, Tempo medium-slow, emphasizing sincerity and simplicity, " +
   "Mood: nostalgic, reflective, like sharing quiet thoughts while walking around a lake";
 
-// One style per song for now. The array shape is kept so going back to several options later is a
-// prompt change plus a count change, not a data model rewrite.
-export const STYLE_COUNT = 1;
+// Several styles per song, so the one that is actually used can be picked at random instead of always
+// taking the model's first answer. The array shape was kept from the start so going back to several
+// options is a count change, not a data model rewrite.
+export const STYLE_COUNT = 5;
 
 const STYLE_SYSTEM_PROMPT = `You are a music producer who writes SongYUE2 style prompts.
 Answer with one JSON object only, no commentary and no code fence.
 
 Rules:
-- Put exactly 1 style in "styles": the single best fit for the lyrics you are given.
+- Put exactly ${STYLE_COUNT} styles in "styles". They are alternatives for the same lyrics, so they must differ from each other in genre, tempo and instrumentation - never give the same genre twice.
 - Write "genre", "name" and "prompt" in English.
 - Aim for about ${TARGET_STYLE_PROMPT_CHARS} characters, roughly 45 to 55 words. Staying near that is what matters; a little over is fine, but do not run past ${MAX_STYLE_PROMPT_CHARS} characters.
 - Keep only these four comma separated clauses, keeping the labels exactly as "Style:", "Vocals are", "Tempo" and "Mood:":
@@ -328,7 +329,7 @@ const INSTRUMENTAL_STYLE_SYSTEM_PROMPT = `You are a music producer who writes So
 Answer with one JSON object only, no commentary and no code fence.
 
 Rules:
-- Put exactly 1 style in "styles": the single best fit for the arrangement you are given.
+- Put exactly ${STYLE_COUNT} styles in "styles". They are alternatives for the same arrangement, so they must differ from each other in genre, tempo and instrumentation - never give the same genre twice.
 - Write "genre", "name" and "prompt" in English.
 - Aim for about ${TARGET_STYLE_PROMPT_CHARS} characters. Staying near that is what matters; a little over is fine, but do not run past ${MAX_STYLE_PROMPT_CHARS} characters.
 - Keep only these three comma separated clauses, keeping the labels exactly as "Style:", "Tempo" and "Mood:":
@@ -345,13 +346,13 @@ async function createStyles({ direction, title, source, mode }, client) {
   const ask = (retryNote) =>
     client.complete(
       instrumental ? INSTRUMENTAL_STYLE_SYSTEM_PROMPT : STYLE_SYSTEM_PROMPT,
-      `Create 1 style that suits the original direction and the ${instrumental ? "instrumental arrangement" : "lyrics"}.
+      `Create ${STYLE_COUNT} styles that suit the original direction and the ${instrumental ? "instrumental arrangement" : "lyrics"}. Each one is a different genre, tempo and instrumentation.
 ${instrumental ? "The direction may describe a singer or a vocal sound because it was written for the sung versions of the song. Ignore every singer and vocal detail in it and use only its scene, feeling and instruments." : ""}
 Original direction: ${direction}
 Song title: ${title}
 ${instrumental ? "Instrumental arrangement" : "Lyrics"}:
 ${source}
-JSON shape: {"styles":[{"id":"style-1","genre":"English genre","name":"English style name","prompt":"${instrumental ? INSTRUMENTAL_STYLE_EXAMPLE : STYLE_FORMAT_EXAMPLE}"}]}
+JSON shape: one object per style, exactly ${STYLE_COUNT} of them, each with the shape shown here: {"styles":[{"id":"style-1","genre":"English genre","name":"English style name","prompt":"${instrumental ? INSTRUMENTAL_STYLE_EXAMPLE : STYLE_FORMAT_EXAMPLE}"}]}
 ${retryNote}`
     );
 
@@ -365,21 +366,30 @@ ${retryNote}`
     let parsed;
     try {
       parsed = normalizeStyles(parseJsonObject(await ask(attempt === 0 ? "" : retryNote(best, lastError, attempt))).styles);
-      if (mode === "instrumental" && parsed.some((item) => INSTRUMENTAL_VOCAL_WORDS.test(item.prompt))) {
-        throw llmError("연주곡 스타일에 보컬 표현이 들어 있습니다.", { code: "LLM_STYLE_HAS_VOCALS", status: 502 });
+      // Now that several styles arrive at once, one model slip must not throw the whole set away: only
+      // the style that names vocals is dropped, and the survivors still have to leave one behind.
+      if (mode === "instrumental") {
+        parsed = parsed.filter((item) => !INSTRUMENTAL_VOCAL_WORDS.test(item.prompt));
+        if (!parsed.length) throw llmError("연주곡 스타일에 보컬 표현이 들어 있습니다.", { code: "LLM_STYLE_HAS_VOCALS", status: 502 });
       }
     } catch (error) {
       lastError = error;
       continue;
     }
     if (!parsed.some((item) => item.prompt.length > MAX_STYLE_PROMPT_CHARS)) return parsed;
-    // Keep the shortest attempt so a failure to shorten still leaves the best result available.
-    if (!best || parsed[0].prompt.length < best.prompt.length) best = parsed[0];
+    // Keep the attempt whose longest prompt is shortest. The whole set has to come back: handing the
+    // caller one style here would leave the random draw with nothing to choose between.
+    if (!best || worstStyle(parsed).prompt.length < worstStyle(best).prompt.length) best = parsed;
   }
 
-  if (best) return [{ ...best, prompt: trimStylePrompt(best.prompt) }];
+  if (best) return best.map((item) => ({ ...item, prompt: trimStylePrompt(item.prompt) }));
   // Nothing usable came back at all, so surface the model's own failure.
   throw lastError ?? llmError("LLM이 스타일을 만들지 못했습니다.", { code: "LLM_STYLE_FAILED", status: 502 });
+}
+
+/** A set is only usable when every prompt fits, so attempts are compared on their worst prompt. */
+function worstStyle(styles) {
+  return styles.reduce((worst, style) => (style.prompt.length > worst.prompt.length ? style : worst));
 }
 
 function retryNote(best, lastError, attempt) {
@@ -388,13 +398,15 @@ function retryNote(best, lastError, attempt) {
   }
   const notices = [
     "",
-    `Your previous answer was rejected. Output the JSON object only, with exactly ${STYLE_COUNT} style.`
+    `Your previous answer was rejected. Output the JSON object only, with exactly ${STYLE_COUNT} styles.`
   ];
   if (best) {
+    // best holds a whole set, so the reported length is the one that actually broke the limit.
+    const measured = worstStyle(best).prompt.length;
     notices.push(
-      `Your prompt was ${best.prompt.length} characters, over the ${MAX_STYLE_PROMPT_CHARS} limit. ` +
-        `Rewrite it under ${MAX_STYLE_PROMPT_CHARS} characters (about ${Math.round(MAX_STYLE_PROMPT_CHARS / 7.5)} words) ` +
-        "using only the four labelled clauses, with no extra clauses."
+      `Your longest style prompt was ${measured} characters, over the ${MAX_STYLE_PROMPT_CHARS} limit. ` +
+        `Rewrite all ${STYLE_COUNT} prompts under ${MAX_STYLE_PROMPT_CHARS} characters (about ${Math.round(MAX_STYLE_PROMPT_CHARS / 7.5)} words) ` +
+        "using only the labelled clauses, with no extra clauses."
     );
   }
   if (lastError) notices.push(`Your previous answer was rejected (${lastError.code}). Follow every rule again and answer.`);

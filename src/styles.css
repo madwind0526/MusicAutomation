@@ -1359,7 +1359,8 @@ input[type="range"]::-webkit-slider-thumb {
 }
 
 .library-tools label svg,
-.library-tools > button svg {
+.library-tools > button svg,
+.library-tools > .filter-anchor > button svg {
   width: 13px;
   height: 13px;
   color: var(--faint);
@@ -1376,7 +1377,10 @@ input[type="range"]::-webkit-slider-thumb {
   font-size: 11px;
 }
 
-.library-tools > button {
+/* The filter button sits inside .filter-anchor, so it needs to be listed here too or it falls back
+   to the global white button style and stands out from the other toolbar buttons. */
+.library-tools > button,
+.library-tools > .filter-anchor > button {
   display: grid;
   place-items: center;
   width: 34px;
@@ -1385,6 +1389,112 @@ input[type="range"]::-webkit-slider-thumb {
   border-radius: var(--radius);
   background: #17151d;
   color: var(--muted);
+}
+
+/* ---------- library filters ---------- */
+
+/* The popover is positioned against the button, so the wrapper cannot be a plain flex child. */
+.filter-anchor {
+  position: relative;
+  display: flex;
+}
+
+.library-tools > .filter-anchor > button.active {
+  border-color: var(--accent);
+  color: var(--text);
+  background: #241f2e;
+}
+
+/* The icon colour is set on the svg itself by the rule above, so it needs its own override. */
+.library-tools > .filter-anchor > button.active svg {
+  color: var(--text);
+}
+
+.filter-badge {
+  position: absolute;
+  top: -5px;
+  right: -5px;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 9px;
+  line-height: 15px;
+  text-align: center;
+}
+
+.filter-panel {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 20;
+  /* max-content lets the panel shrink to the widest chip row (the five tracks), which keeps them on
+     one line without leaving a gap on the right. A fixed width leaves dead space next to 연주곡. */
+  width: max-content;
+  min-width: 220px;
+  max-width: 340px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: #1a1b21;
+  box-shadow: 0 12px 28px rgb(0 0 0 / 45%);
+}
+
+.filter-group + .filter-group {
+  margin-top: 10px;
+}
+
+.filter-group-label {
+  display: block;
+  margin-bottom: 5px;
+  color: var(--faint);
+  font-size: 10px;
+}
+
+.filter-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.filter-chips button {
+  padding: 4px 9px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: #17151d;
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.filter-chips button:hover {
+  border-color: #6a5686;
+  color: var(--text);
+}
+
+.filter-chips button.on {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--text);
+}
+
+.filter-panel-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+  color: var(--faint);
+  font-size: 10px;
+}
+
+.filter-panel-footer .ghost-button {
+  padding: 4px 8px;
+  font-size: 10px;
 }
 
 /* ---------- library grid ---------- */

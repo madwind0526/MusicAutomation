@@ -76,6 +76,12 @@ test("업로드 후 처리는 알 수 없는 값이면 그냥 두기로 돌아�
   assert.equal(moved.youtube.moveFolder, "D:/Archive");
 });
 
+test("Codex CLI 제공자 설정을 유지한다", () => {
+  const settings = normalizeSettings({ llm: { provider: "codex-cli", model: "" } });
+  assert.equal(settings.llm.provider, "codex-cli");
+  assert.equal(settings.llm.model, "");
+});
+
 test("instrumental LoRAs default to both installed ones and keep the typed list", () => {
   const defaults = normalizeSettings({});
   assert.deepEqual(defaults.instrumentalLoras, ["instrumental-cot-full-loras-ar_lora_inst_v3abc", "instrumental"]);

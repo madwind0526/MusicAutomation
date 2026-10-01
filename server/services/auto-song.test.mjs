@@ -1,9 +1,10 @@
-import assert from "node:assert/strict";
+﻿import assert from "node:assert/strict";
 import test from "node:test";
 
 import { SongYueJobManager } from "../songyue/job-manager.mjs";
 import { readInstrumentalLyric } from "../songyue/request.mjs";
-import { LANGUAGE_LABELS, prepareSong, queueSong, SONG_LANGUAGES } from "./auto-song.mjs";
+import { LANGUAGE_LABELS, pickStyleIndex, prepareSong, queueSong, SONG_LANGUAGES } from "./auto-song.mjs";
+import { STYLE_COUNT } from "./llm.mjs";
 
 const STYLE = {
   id: "style-1",
@@ -12,15 +13,44 @@ const STYLE = {
   prompt: "Style: Korean acoustic ballad with warm vocals, Vocals are intimate and natural, Tempo slow, Mood: nostalgic",
 };
 
+const INST_STYLE = {
+  id: "style-1",
+  genre: "Cinematic ambient",
+  name: "Quiet Window Instrumental",
+  prompt: "Style: Cinematic ambient with solo felt piano, Felt piano and soft pads create a quiet dawn, Tempo slow, Mood: nostalgic",
+};
+
+/** The model is asked for STYLE_COUNT alternatives; the tests only care about the drawn one, so the
+ *  fixtures share one prompt and differ only in genre. The draw itself is covered further down. */
+function alternatives(style) {
+  return {
+    styles: Array.from({ length: STYLE_COUNT }, (_, index) => ({
+      ...style,
+      id: `style-${index + 1}`,
+      genre: `${style.genre} ${index + 1}`,
+      name: `${style.name} ${index + 1}`,
+    })),
+  };
+}
+
 const LYRICS = `[Verse 1]\n창밖에 비가 온다\n\n[Chorus]\n아직 잠들지 못한 밤`;
 
 const EN_LYRICS = `[Verse 1]\nRain falls past the window\n\n[Chorus]\nA night that will not sleep`;
 
 const JA_LYRICS = `[Verse 1]\n窓の外で雨が降る\n\n[Chorus]\n眠れない夜のまま`;
 
+/** Handed out in order, so a batch of N songs is provably N different songs rather than N copies. */
+const SON_TEXTS = Array.from({ length: 12 }, (_, index) => ({
+  title: index === 0 ? "새벽 4시" : `가사 ${index + 1}번 곡`,
+  lyrics: index === 0 ? LYRICS : `[Verse 1]\n${index + 1}번째 밤의 가사\n\n[Chorus]\n다른 후렴을 불러 본다`,
+}));
+
 /** A fake LLM that answers each prompt shape in turn, so the pipeline can run without a model. */
-function scriptedClient({ translations = {} } = {}) {
+// `startAt` skips the texts already used by the song that is on the form: without a prepare step the first
+// song comes from the form, so the model's first answer is the second song.
+function scriptedClient({ translations = {}, startAt = 0 } = {}) {
   const log = [];
+  let written = startAt;
   return {
     log,
     async complete(system, user) {
@@ -33,12 +63,14 @@ function scriptedClient({ translations = {} } = {}) {
         return JSON.stringify(answer);
       }
       // The instrumental style prompt has no vocal clause and its answer may not name vocals.
-      if (system.includes("instrumental pieces")) return JSON.stringify({ styles: [INST_STYLE] });
-      if (system.includes("music producer")) return JSON.stringify({ styles: [STYLE] });
+      if (system.includes("instrumental pieces")) return JSON.stringify(alternatives(INST_STYLE));
+      if (system.includes("music producer")) return JSON.stringify(alternatives(STYLE));
       if (user.includes("Design an instrumental piece")) {
         return JSON.stringify({ title: "새벽비", instrumentalPrompt: "Fingerstyle guitar and felt piano" });
       }
-      return JSON.stringify({ title: "새벽 4시", lyrics: LYRICS });
+      const song = SON_TEXTS[Math.min(written, SON_TEXTS.length - 1)];
+      written += 1;
+      return JSON.stringify(song);
     },
   };
 }
@@ -83,7 +115,7 @@ test("준비 단계는 음원을 만들지 않는다", async () => {
   assert.equal(result.title, "새벽 4시");
   assert.equal(result.lyrics, LYRICS);
   assert.equal(result.baseStyle, STYLE.prompt);
-  assert.equal(result.styles.length, 1);
+  assert.equal(result.styles.length, STYLE_COUNT);
   assert.equal(jobManager.enqueued.length, 0);
 });
 
@@ -221,7 +253,7 @@ test("제목이나 스타일이 없으면 만들기 전에 멈춘다", async () 
   );
 });
 
-test("곡 수와 출력 옵션이 모든 작업에 전달된다", async () => {
+test("출력 옵션이 모든 작업에 전달되고 한 작업은 한 곡만 만든다", async () => {
   const jobManager = stubJobManager();
   await queueSong({
     ...QUEUE,
@@ -230,11 +262,14 @@ test("곡 수와 출력 옵션이 모든 작업에 전달된다", async () => {
     count: 3,
     outputFormat: "wav",
     outputRoot: "C:/custom",
-  }, { client: scriptedClient(), jobManager });
+  }, { client: scriptedClient({ startAt: 1, translations: { en: { title: "4 AM", lyrics: EN_LYRICS } } }), jobManager });
 
-  assert.equal(jobManager.enqueued.length, 2);
+  // 3 different songs x 2 languages, and each one is rendered on its own.
+  assert.equal(jobManager.enqueued.length, 6);
+  const korean = jobManager.enqueued.filter((job) => job.request.meta.language === "ko");
+  assert.equal(new Set(korean.map((job) => job.request.title)).size, 3);
   for (const job of jobManager.enqueued) {
-    assert.equal(job.request.count, 3);
+    assert.equal(job.request.count, 1);
     assert.equal(job.request.outputFormat, "wav");
     assert.equal(job.request.outputRoot, "C:/custom");
   }
@@ -292,15 +327,19 @@ test("체크하지 않은 언어는 곡을 만들지 않는다", async () => {
   assert.equal(jobManager.enqueued.length, 2);
 });
 
-test("네 개를 모두 고르고 10곡이면 트랙마다 10곡짜리 작업이 4개 생긴다", async () => {
+test("네 개를 모두 고르고 10곡이면 트랙마다 다른 곡 10개짜리 작업이 4개 생긴다", async () => {
   const client = scriptedClient({
+    startAt: 1,
     translations: { en: { title: "4 AM", lyrics: EN_LYRICS }, ja: { title: "夜更け", lyrics: JA_LYRICS } },
   });
   const jobManager = stubJobManager();
   await queueSong({ ...QUEUE, direction: "창가", languages: ["ko", "en", "ja", "inst"], count: 10 }, { client, jobManager });
 
-  assert.deepEqual(jobManager.enqueued.map((job) => job.request.meta.language), ["ko", "en", "ja", "inst"]);
-  assert.ok(jobManager.enqueued.every((job) => job.request.count === 10));
+  assert.equal(jobManager.enqueued.length, 40, "4 tracks x 10 different songs");
+  // Every job renders exactly one song, so SongYUE2 never repeats the same lyrics.
+  assert.ok(jobManager.enqueued.every((job) => job.request.count === 1));
+  const korean = jobManager.enqueued.filter((job) => job.request.meta.language === "ko").map((job) => job.request.title);
+  assert.equal(new Set(korean).size, 10, "10곡은 제목이 전부 다르다");
 });
 
 test("이미 연주곡인 곡에는 악기만 트랙을 더하지 않는다", async () => {
@@ -316,7 +355,7 @@ test("악기만 생성이 실패해도 나머지 곡은 만들어진다", async 
   const client = {
     async complete(system, user) {
       if (user.includes("Design an instrumental piece")) throw new Error("연주곡 실패");
-      return JSON.stringify({ styles: [STYLE] });
+      return JSON.stringify(alternatives(STYLE));
     },
   };
   const jobManager = stubJobManager();
@@ -328,14 +367,7 @@ test("악기만 생성이 실패해도 나머지 곡은 만들어진다", async 
 
 // ---------- all four tracks, end to end ----------
 
-const INST_STYLE = {
-  id: "style-1",
-  genre: "Cinematic ambient",
-  name: "Quiet Window Instrumental",
-  prompt: "Style: Cinematic ambient with solo felt piano, Felt piano and soft pads create a quiet dawn, Tempo slow, Mood: nostalgic",
-};
-
-test("네 개를 모두 체크하면 한 번 준비한 가사·스타일에서 트랙별 SongYUE2 요청이 나간다", async () => {
+test("네 개를 모두 체크하면 트랙마다 SongYUE2 요청이 나가고 두 곡은 서로 다르다", async () => {
   const base = scriptedClient({
     translations: { en: { title: "4 AM", lyrics: EN_LYRICS }, ja: { title: "夜更け", lyrics: JA_LYRICS } },
   });
@@ -379,22 +411,111 @@ test("네 개를 모두 체크하면 한 번 준비한 가사·스타일에서 �
   }, { client, jobManager: manager });
   await manager.waitForIdle();
 
-  assert.deepEqual(queued.songs.map((song) => song.language), ["ko", "en", "ja", "inst"]);
-  assert.equal(payloads.length, 8, "4 tracks x 2 songs each");
+  assert.deepEqual(queued.songs.map((song) => song.language), ["ko", "en", "ja", "inst", "ko", "en", "ja", "inst"], "song one's four tracks, then song two's");
+  assert.equal(payloads.length, 8, "4 tracks x 2 different songs");
 
-  const byTrack = (index) => payloads.slice(index * 2, index * 2 + 2);
-  const [ko, en, ja, inst] = [0, 1, 2, 3].map(byTrack);
+  const byLyric = (lyric) => payloads.filter((p) => p.lyric === lyric);
+  const instrumental = payloads.filter((p) => p.mode === "instrumental");
 
-  // Korean: the prepared lyrics and style untouched.
-  assert.ok(ko.every((p) => p.lyric === LYRICS && p.style === STYLE.prompt && p.mode === "melody"));
+  // Song one is the prepared one, untouched.
+  assert.equal(byLyric(LYRICS).length, 1, "첫 곡의 한국어 가사는 준비한 그대로, 한 번만 만든다");
+  assert.ok(byLyric(LYRICS).every((p) => p.style === STYLE.prompt));
   // English and Japanese: translated lyrics, the same musical style without the word "Korean".
-  assert.ok(en.every((p) => p.lyric === EN_LYRICS && p.mode === "melody" && !p.style.includes("Korean") && p.style.includes("acoustic ballad")));
-  assert.ok(ja.every((p) => p.lyric === JA_LYRICS && p.mode === "melody" && !p.style.includes("Korean")));
+  assert.equal(byLyric(EN_LYRICS).length, 2);
+  assert.ok(byLyric(EN_LYRICS).every((p) => !p.style.includes("Korean") && p.style.includes("acoustic ballad")));
+  assert.equal(byLyric(JA_LYRICS).length, 2);
+  assert.ok(byLyric(JA_LYRICS).every((p) => !p.style.includes("Korean")));
   // Instrumental: no lyrics at all (the instrumental template) and its own vocal-free style.
-  assert.ok(inst.every((p) => p.lyric === readInstrumentalLyric() && p.mode === "instrumental" && p.style === INST_STYLE.prompt));
+  assert.equal(instrumental.length, 2);
+  assert.ok(instrumental.every((p) => p.lyric === readInstrumentalLyric() && p.style === INST_STYLE.prompt));
+
+  // Song two is written fresh from the same direction, so it must not repeat the prepared lyrics.
+  const secondSong = SON_TEXTS[1].lyrics;
+  assert.equal(byLyric(secondSong).length, 1, "둘째 곡은 새 가사로 한 번 생성된다");
+  assert.notEqual(secondSong, LYRICS);
 
   // Each track uploads to its own channel, two songs per track.
-  assert.deepEqual(uploads, ["ko", "ko", "en", "en", "ja", "ja", "inst", "inst"]);
+  for (const language of ["ko", "en", "ja", "inst"]) {
+    assert.equal(uploads.filter((entry) => entry === language).length, 2, `${language} 채널로 2곡`);
+  }
+});
+
+// ---------- different lyrics and styles per song ----------
+
+test("스타일은 후보 중에서 무작위로 고르고 범위를 벗어나지 않는다", () => {
+  assert.equal(pickStyleIndex(5, () => 0), 0);
+  assert.equal(pickStyleIndex(5, () => 0.5), 2);
+  assert.equal(pickStyleIndex(5, () => 0.999), 4);
+  assert.equal(pickStyleIndex(5, () => 1), 4, "random()이 1을 줘도 마지막 후보를 넘지 않는다");
+  assert.equal(pickStyleIndex(0), -1);
+  assert.equal(pickStyleIndex(1, () => 0.9), 0);
+});
+
+test("준비 단계는 후보 5개 중 무작위 하나를 기본 스타일로 쓴다", async () => {
+  const styles = Array.from({ length: STYLE_COUNT }, (_, index) => ({
+    ...STYLE,
+    id: `style-${index + 1}`,
+    genre: `genre ${index + 1}`,
+    name: `name ${index + 1}`,
+    prompt: `${STYLE.prompt} #${index + 1}`,
+  }));
+  const client = {
+    async complete(system) {
+      if (system.includes("music producer")) return JSON.stringify({ styles });
+      return JSON.stringify(SON_TEXTS[0]);
+    },
+  };
+  const realRandom = Math.random;
+  try {
+    Math.random = () => 0.7;
+    const prepared = await prepareSong({ mode: "melody", direction: "창가", languages: ["ko"] }, { client });
+    assert.equal(STYLE_COUNT, 5);
+    assert.equal(prepared.styles.length, 5);
+    assert.equal(prepared.selectedStyleIndex, 3);
+    assert.equal(prepared.baseStyle, styles[3].prompt);
+  } finally {
+    Math.random = realRandom;
+  }
+});
+
+test("곡 수가 여럿이면 둘째 곡부터 가사와 스타일을 새로 쓰고 첫 곡은 입력한 그대로다", async () => {
+  const client = scriptedClient({ startAt: 1 });
+  const jobManager = stubJobManager();
+  await queueSong({ ...QUEUE, direction: "TESTDIR-창가", count: 3 }, { client, jobManager });
+
+  const titles = jobManager.enqueued.map((job) => job.request.title);
+  assert.equal(new Set(titles).size, 3, "세 곡의 제목이 모두 다르다");
+  assert.equal(jobManager.enqueued[0].request.lyric, LYRICS, "첫 곡은 화면에 있던 가사 그대로");
+  assert.equal(jobManager.enqueued[0].request.style, STYLE.prompt);
+  assert.notEqual(jobManager.enqueued[1].request.lyric, LYRICS);
+  assert.notEqual(jobManager.enqueued[1].request.lyric, jobManager.enqueued[2].request.lyric);
+  // The two extra songs each asked the model for lyrics and for a style set of their own.
+  assert.equal(client.log.filter((entry) => entry.system.includes("music producer")).length, 2);
+});
+
+test("직접 입력한 방향은 모든 곡에 쓰이고 앱이 고른 방향은 곡마다 새로 고른다", async () => {
+  const typedClient = scriptedClient({ startAt: 1 });
+  await queueSong({ ...QUEUE, direction: "TESTDIR-창가", count: 3 }, { client: typedClient, jobManager: stubJobManager() });
+  const mentioning = (client) => client.log.filter((entry) => entry.user.includes("TESTDIR-창가")).length;
+  assert.ok(mentioning(typedClient) >= 4, "입력한 방향은 둘째·셋째 곡의 가사와 스타일 요청에 그대로 들어간다");
+
+  const randomClient = scriptedClient({ startAt: 1 });
+  await queueSong({ ...QUEUE, direction: "TESTDIR-창가", count: 3, randomDirection: true }, { client: randomClient, jobManager: stubJobManager() });
+  assert.equal(mentioning(randomClient), 0, "앱이 고른 방향이면 추가 곡은 새 주제를 쓴다");
+});
+
+test("뒤의 곡을 쓰지 못해도 이미 큐에 넣은 첫 곡은 남고 실패한 곡 번호를 알려 준다", async () => {
+  const client = {
+    async complete() {
+      throw new Error("LLM 실패");
+    },
+  };
+  const jobManager = stubJobManager();
+  const result = await queueSong({ ...QUEUE, direction: "창가", count: 3 }, { client, jobManager });
+
+  assert.equal(result.songs.length, 1, "화면에 있던 첫 곡");
+  assert.equal(jobManager.enqueued.length, 1);
+  assert.deepEqual(result.skipped.map((item) => item.song), [2, 3]);
 });
 
 // ---------- make only, no upload ----------

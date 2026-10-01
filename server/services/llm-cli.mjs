@@ -1,4 +1,5 @@
 import { existsSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { spawn } from "cross-spawn";
 
@@ -34,9 +35,9 @@ export function isCommandInstalled(command, env = process.env) {
 // cross-spawn resolves the real .cmd/.ps1 wrapper on Windows while still passing arguments through
 // argv instead of a shell string, so a prompt containing &, |, ` or $() cannot become a second
 // command.
-function runCommand(command, args, { timeoutMs = CLI_TIMEOUT_MS, stdin } = {}) {
+function runCommand(command, args, { timeoutMs = CLI_TIMEOUT_MS, stdin, cwd } = {}) {
   return new Promise((resolve, reject) => {
-    const child = spawn(command, args, { timeout: timeoutMs, windowsHide: true });
+    const child = spawn(command, args, { timeout: timeoutMs, windowsHide: true, cwd });
     let stdout = "";
     let stderr = "";
     child.stdout?.on("data", (chunk) => { stdout += chunk; });
@@ -105,6 +106,27 @@ export async function askClaudeCli(systemPrompt, userPrompt) {
 }
 
 /**
+ * `codex exec` reads the combined prompt from stdin. Running in the OS temporary directory keeps
+ * project instructions and files out of a creative-writing request, while read-only and ephemeral
+ * mode prevent the agent from modifying files or leaving a resumable session behind.
+ */
+export async function askCodexCli(systemPrompt, userPrompt, { model, spawnImpl = runCommand } = {}) {
+  const args = ["exec", "--ephemeral", "--sandbox", "read-only", "--skip-git-repo-check", "--color", "never"];
+  if (model) args.push("--model", model);
+  args.push("-");
+  const combined = `${systemPrompt}\n\n${userPrompt}`;
+  try {
+    const output = await spawnImpl("codex", args, { stdin: combined, cwd: os.tmpdir() });
+    return unwrapFence(output);
+  } catch (error) {
+    throw new SongYueError(`Codex CLI 실행에 실패했습니다: ${error instanceof Error ? error.message : String(error)}`, {
+      code: "LLM_CLI_FAILED",
+      status: 502,
+    });
+  }
+}
+
+/**
  * `opencode run` with the message on stdin - verified to work with no positional message, which is
  * what keeps a large lyric-generation prompt out of the argument list.
  */
@@ -126,6 +148,7 @@ export async function askOpencodeCli(systemPrompt, userPrompt, { model, agent } 
 
 export const CLI_PROVIDERS = {
   "claude-cli": { command: "claude", ask: askClaudeCli },
+  "codex-cli": { command: "codex", ask: askCodexCli },
   "opencode-cli": { command: "opencode", ask: askOpencodeCli },
 };
 

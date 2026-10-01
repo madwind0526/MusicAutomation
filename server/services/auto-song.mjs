@@ -29,6 +29,20 @@ function messageOf(error) {
 }
 
 /**
+ * SongYUE2 is sent one style per song, but the model is asked for STYLE_COUNT of them. Always taking the
+ * first answer is what made whole batches lean on one genre, so the candidate is drawn at random instead.
+ */
+export function pickStyleIndex(length, random = Math.random) {
+  if (!Number.isFinite(length) || length <= 0) return -1;
+  return Math.min(length - 1, Math.floor(random() * length));
+}
+
+function pickStylePrompt(styles, random) {
+  const index = pickStyleIndex(styles?.length ?? 0, random);
+  return index < 0 ? "" : (styles[index]?.prompt ?? "");
+}
+
+/**
  * Step 1: everything that produces text. A typed direction is the topic, an empty one means the LLM
  * invents it. Returns the Korean song plus a translation per checked language, and enqueues nothing,
  * so the page can show the result in the form before any audio is rendered.
@@ -49,7 +63,8 @@ export async function prepareSong(input = {}, { client, onStep } = {}) {
   const source = await generateLyricsAndStyles({ direction, mode }, client);
   report("styles", "스타일을 만드는 중");
 
-  const baseStyle = source.styles[0]?.prompt ?? "";
+  const selectedStyleIndex = pickStyleIndex(source.styles.length);
+  const baseStyle = source.styles[selectedStyleIndex]?.prompt ?? "";
   const translations = [];
   const skipped = [];
 
@@ -75,6 +90,7 @@ export async function prepareSong(input = {}, { client, onStep } = {}) {
     lyrics: source.lyrics,
     mode,
     styles: source.styles,
+    selectedStyleIndex,
     baseStyle,
     languages: mode === "instrumental" ? ["ko"] : languages,
     translations,
@@ -103,67 +119,102 @@ export async function queueSong(input = {}, { client, jobManager, onStep } = {})
 
   const shared = pickSharedSettings(input);
   const direction = String(input.direction ?? "").trim() || title;
+  // The form's translations belong to the song that is on screen; every song after it is written from scratch.
   const prepared = new Map(
     (Array.isArray(input.translations) ? input.translations : [])
       .filter((item) => item && typeof item.language === "string")
       .map((item) => [item.language, item]),
   );
+  // "만들 곡 수" is a number of different songs, not a number of renders of one song: every song gets its
+  // own lyrics and its own style, and SongYUE2 renders each of them once.
+  const songCount = clampCount(input.count);
+  // A topic the app picked itself is not a topic the user cares about, so every further song gets its own
+  // random one; a typed direction is kept for all of them, written out differently each time.
+  const randomDirection = input.randomDirection === true;
   const songs = [];
   const skipped = [];
-
-  // One album picture for the whole set: the Korean, English, Japanese and instrumental songs of this
-  // batch all wear the same picture, planned from the English lyric so the scene is drawn from English
-  // words. This object is shared by reference by every job of the set; the Korean job is queued before
-  // the English translation exists, so the English text is filled in here as soon as it is known and is
-  // read when the picture is made, minutes after the song started.
-  const cover = { group: randomUUID(), title, lyrics: lyric, style: baseStyle };
   // "Make only": the songs are generated and kept, and uploaded later from the job card if wanted.
   const holdUpload = input.upload === false ? { noUpload: true } : {};
 
-  report("song", "한국어 곡을 생성하는 중");
-  songs.push({ language: "ko", title, jobId: enqueue(jobManager, { ...shared, title, lyric, style: baseStyle, mode, meta: { language: "ko", cover, ...holdUpload } }) });
+  for (let index = 0; index < songCount; index += 1) {
+    let written;
+    let songDirection = direction;
+    try {
+      songDirection = index > 0 && randomDirection ? pickDirection({ mode }) : direction;
+      written = await writeSongText({ direction: songDirection, mode, index, form: { title, lyrics: lyric, baseStyle }, report, client });
+    } catch (error) {
+      // One song that cannot be written must not throw away the songs already queued.
+      skipped.push({ song: index + 1, error: messageOf(error) });
+      continue;
+    }
 
-  if (mode === "melody") {
-    for (const language of languages) {
-      if (language === "ko") continue;
-      let entry = prepared.get(language);
-      if (!entry) {
-        try {
-          report("translate", language === "inst" ? "악기만 버전을 만드는 중" : `${LANGUAGE_LABELS[language]} 가사로 번역하는 중`);
-          entry = await buildExtraTrack({ language, direction, title, lyrics: lyric, baseStyle }, client);
-        } catch (error) {
-          skipped.push({ language, error: messageOf(error) });
+    // One album picture per song: the Korean, English, Japanese and instrumental tracks of this song all
+    // wear the same picture, planned from the English lyric so the scene is drawn from English words. This
+    // object is shared by reference by every job of the song; the Korean job is queued before the English
+    // translation exists, so the English text is filled in here as soon as it is known and is read when the
+    // picture is made, minutes after the song started.
+    const cover = { group: randomUUID(), title: written.title, lyrics: written.lyrics, style: written.baseStyle };
+
+    report("song", index > 0 ? `${index + 1}번째 한국어 곡을 생성하는 중` : "한국어 곡을 생성하는 중");
+    songs.push({ language: "ko", title: written.title, jobId: enqueue(jobManager, { ...shared, title: written.title, lyric: written.lyrics, style: written.baseStyle, mode, meta: { language: "ko", cover, ...holdUpload } }) });
+
+    if (mode === "melody") {
+      for (const language of languages) {
+        if (language === "ko") continue;
+        let entry = index === 0 ? prepared.get(language) : undefined;
+        if (!entry) {
+          try {
+            report("translate", language === "inst" ? "악기만 버전을 만드는 중" : `${LANGUAGE_LABELS[language]} 가사로 번역하는 중`);
+            entry = await buildExtraTrack({ language, direction: songDirection, title: written.title, lyrics: written.lyrics, baseStyle: written.baseStyle }, client);
+          } catch (error) {
+            skipped.push({ song: index + 1, language, error: messageOf(error) });
+            continue;
+          }
+        }
+        if (!String(entry.lyrics ?? "").trim()) {
+          skipped.push({ song: index + 1, language, error: `${LANGUAGE_LABELS[language]} 가사가 비어 있습니다.` });
           continue;
         }
-      }
-      if (!String(entry.lyrics ?? "").trim()) {
-        skipped.push({ language, error: `${LANGUAGE_LABELS[language]} 가사가 비어 있습니다.` });
-        continue;
-      }
-      if (language === "en") {
-        cover.title = entry.title || cover.title;
-        cover.lyrics = entry.lyrics;
-      }
-      report("song", `${LANGUAGE_LABELS[language]} 곡을 생성하는 중`);
-      songs.push({
-        language,
-        title: entry.title,
-        jobId: enqueue(jobManager, {
-          ...shared,
+        if (language === "en") {
+          cover.title = entry.title || cover.title;
+          cover.lyrics = entry.lyrics;
+        }
+        report("song", index > 0 ? `${index + 1}번째 ${LANGUAGE_LABELS[language]} 곡을 생성하는 중` : `${LANGUAGE_LABELS[language]} 곡을 생성하는 중`);
+        songs.push({
+          language,
           title: entry.title,
-          lyric: entry.lyrics,
-          style: entry.style || neutralizeStyleLanguage(baseStyle, language),
-          // The vocal-free track is an instrumental job even though the song it came from has vocals;
-          // the job's mode also decides that its upload description carries no lyrics.
-          mode: language === "inst" ? "instrumental" : mode,
-          meta: { language, cover, ...holdUpload },
-        }),
-      });
+          jobId: enqueue(jobManager, {
+            ...shared,
+            title: entry.title,
+            lyric: entry.lyrics,
+            style: entry.style || neutralizeStyleLanguage(written.baseStyle, language),
+            // The vocal-free track is an instrumental job even though the song it came from has vocals;
+            // the job's mode also decides that its upload description carries no lyrics.
+            mode: language === "inst" ? "instrumental" : mode,
+            meta: { language, cover, ...holdUpload },
+          }),
+        });
+      }
     }
   }
 
   report("upload", "업로드는 각 곡이 끝나면 자동으로 진행됩니다");
   return { songs: songs.map((item) => ({ ...item, label: LANGUAGE_LABELS[item.language] })), skipped };
+}
+
+/**
+ * The text of one song. The first song is the one the form already holds, so a hand-written lyric and a
+ * hand-picked style are used exactly as they are; every song after it is written fresh from the same
+ * direction, which is what makes "만들 곡 수" a number of different songs.
+ */
+async function writeSongText({ direction, mode, index, form, report, client }) {
+  if (index === 0) return { title: form.title, lyrics: form.lyrics, baseStyle: form.baseStyle };
+  report("lyrics", mode === "instrumental" ? `${index + 1}번째 연주곡 구성을 만드는 중` : `${index + 1}번째 가사를 만드는 중`);
+  const written = await generateLyricsAndStyles({ direction, mode }, client);
+  const style = pickStylePrompt(written.styles);
+  const incomplete = !String(written.title ?? "").trim() || !style || (mode === "melody" && !String(written.lyrics ?? "").trim());
+  if (incomplete) throw new SongYueError("가사나 스타일을 만들지 못했습니다.", { code: "TEXT_INCOMPLETE", status: 502 });
+  return { title: written.title, lyrics: written.lyrics, baseStyle: style };
 }
 
 /**
@@ -178,7 +229,7 @@ async function buildExtraTrack({ language, direction, title, lyrics, baseStyle }
       language,
       title: instrumental.title,
       lyrics: instrumental.lyrics,
-      style: instrumental.styles[0]?.prompt ?? "",
+      style: pickStylePrompt(instrumental.styles),
     };
   }
   const translated = await translateLyrics({ title, lyrics, language }, client);
@@ -197,7 +248,8 @@ function enqueue(jobManager, request) {
 
 function pickSharedSettings(input) {
   return {
-    count: clampCount(input.count),
+    // Every job renders one song: "만들 곡 수" is a number of different songs, each queued as its own job.
+    count: 1,
     loraEnabled: Boolean(input.useLora),
     loraName: String(input.loraName ?? "").trim() || undefined,
     loraStrength: Number.isFinite(Number(input.loraStrength)) ? Number(input.loraStrength) : 0.7,

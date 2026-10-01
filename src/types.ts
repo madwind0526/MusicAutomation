@@ -40,6 +40,8 @@ export interface PreparedSong {
   lyrics: string;
   mode: SongMode;
   styles: StyleOption[];
+  /** Which of the candidates the random draw landed on; the rest stay visible for review. */
+  selectedStyleIndex: number;
   baseStyle: string;
   languages: SongLanguage[];
   translations: SongTranslation[];
@@ -72,7 +74,10 @@ export interface QueueSongRequest {
   postProcessPreset: string;
   outputFormat: OutputFormat;
   outputRoot: string;
+  /** How many different songs to write: each one gets its own lyrics, its own style and one render. */
   count: number;
+  /** True when the app picked the topic itself: every song after the first then gets a fresh random topic. */
+  randomDirection?: boolean;
 }
 
 export interface QueuedSong {
@@ -159,6 +164,7 @@ export type LlmProviderId =
   | "none"
   | "ollama"
   | "claude-cli"
+  | "codex-cli"
   | "opencode-cli"
   | "openai"
   | "anthropic"
@@ -173,7 +179,7 @@ export interface CliStatus {
 
 export interface LlmStatus {
   provider: string;
-  clis: Partial<Record<"claude-cli" | "opencode-cli", CliStatus>>;
+  clis: Partial<Record<"claude-cli" | "codex-cli" | "opencode-cli", CliStatus>>;
 }
 
 export interface LibrarySong {

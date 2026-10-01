@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Check, FileAudio, FolderOpen, ImagePlus, LoaderCircle, Music4, Pause, Pencil, Play, RefreshCw, Search, SlidersHorizontal, Trash2, Upload, X } from "lucide-react";
 import { api } from "../api";
 import type { AppSettings, GenerationJob, LibrarySong } from "../types";
@@ -6,16 +6,42 @@ import { LANGUAGE_LABELS } from "../types";
 
 const PRIVACY_LABELS = { private: "비공개", unlisted: "일부 공개", public: "공개" } as const;
 
+const TRACK_FILTERS = [
+  { value: "all", label: "전체" },
+  { value: "ko", label: "한국어" },
+  { value: "en", label: "영어" },
+  { value: "ja", label: "일본어" },
+  { value: "inst", label: "연주곡" },
+] as const;
+
+const FORMAT_FILTERS = [
+  { value: "all", label: "전체" },
+  { value: "mp4", label: "mp4" },
+  { value: "mp3", label: "mp3" },
+  { value: "wav", label: "wav" },
+] as const;
+
+const STORE_FILTERS = [
+  { value: "all", label: "전체" },
+  { value: "active", label: "보관함" },
+  { value: "archived", label: "보관됨" },
+] as const;
+
+type TrackFilter = (typeof TRACK_FILTERS)[number]["value"];
+type FormatFilter = (typeof FORMAT_FILTERS)[number]["value"];
+type StoreFilter = (typeof STORE_FILTERS)[number]["value"];
+
 /**
  * The library reads the output folder rather than the job list, so it shows songs that were
  * generated in an earlier session and pairs each one with its -lyric.txt / -style.txt sidecars.
  */
-export function LibraryPage({ focusStem = "", onFocusHandled, onJobsCreated, settings }: { focusStem?: string; onFocusHandled?: () => void; onJobsCreated?: (jobs: GenerationJob[]) => void; settings?: AppSettings }) {
+export function LibraryPage({ focusStem = "", onFocusHandled, onJobsCreated, jobs = [], settings }: { focusStem?: string; onFocusHandled?: () => void; onJobsCreated?: (jobs: GenerationJob[]) => void; jobs?: GenerationJob[]; settings?: AppSettings }) {
   const [songs, setSongs] = useState<LibrarySong[]>([]);
   const [outputRoot, setOutputRoot] = useState("");
   const [archiveRoot, setArchiveRoot] = useState("");
   const [query, setQuery] = useState("");
   const [loading, setLoading] = useState(true);
+  const [reloading, setReloading] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [pendingDelete, setPendingDelete] = useState<LibrarySong | null>(null);
@@ -25,11 +51,16 @@ export function LibraryPage({ focusStem = "", onFocusHandled, onJobsCreated, set
   const [refreshingId, setRefreshingId] = useState("");
   // The card being uploaded to YouTube right now (one at a time: an upload takes a while).
   const [uploadingId, setUploadingId] = useState("");
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [trackFilter, setTrackFilter] = useState<TrackFilter>("all");
+  const [formatFilter, setFormatFilter] = useState<FormatFilter>("all");
+  const [storeFilter, setStoreFilter] = useState<StoreFilter>("all");
 
   // Bumped after a picture is swapped so the player and any open video reload the rebuilt file.
   const [coverVersion, setCoverVersion] = useState(0);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (quiet = false) => {
+    if (quiet) setReloading(true);
     try {
       const library = await api.getLibrary();
       setSongs(library.songs);
@@ -40,6 +71,7 @@ export function LibraryPage({ focusStem = "", onFocusHandled, onJobsCreated, set
       setError(cause instanceof Error ? cause.message : "보관함을 불러오지 못했습니다.");
     } finally {
       setLoading(false);
+      setReloading(false);
     }
   }, []);
 
@@ -51,6 +83,26 @@ export function LibraryPage({ focusStem = "", onFocusHandled, onJobsCreated, set
     document.addEventListener("visibilitychange", onVisible);
     return () => document.removeEventListener("visibilitychange", onVisible);
   }, [load]);
+
+  // App polls the job list every few seconds, so a finished job is a precise, cheap signal that
+  // new files landed in the output folder. Watching it beats polling /api/library on its own timer:
+  // that endpoint re-reads every sidecar, which is wasted work when nothing was generated.
+  // setItems marks the first pass, so the initial load is not mistaken for a brand new song.
+  const finishedSignature = useMemo(
+    () => jobs.reduce((total, job) => total + (job.status === "done" ? job.completed || job.count : 0), 0),
+    [jobs],
+  );
+  const knownFinished = useRef<number | null>(null);
+  useEffect(() => {
+    if (knownFinished.current === null) {
+      knownFinished.current = finishedSignature;
+      return;
+    }
+    if (finishedSignature === knownFinished.current) return;
+    const grew = finishedSignature > knownFinished.current;
+    knownFinished.current = finishedSignature;
+    if (grew) void load(true);
+  }, [finishedSignature, load]);
 
   const remove = useCallback(async (song: LibrarySong) => {
     setPendingDelete(null);
@@ -134,10 +186,40 @@ export function LibraryPage({ focusStem = "", onFocusHandled, onJobsCreated, set
   }, [songs, load]);
 
   const term = query.trim().toLowerCase();
+  const activeFilterCount = (trackFilter !== "all" ? 1 : 0) + (formatFilter !== "all" ? 1 : 0) + (storeFilter !== "all" ? 1 : 0);
   const visible = songs.filter((song) => {
+    if (trackFilter !== "all" && song.track !== trackFilter) return false;
+    if (formatFilter !== "all" && song.format !== formatFilter) return false;
+    if (storeFilter === "active" && song.archived) return false;
+    if (storeFilter === "archived" && !song.archived) return false;
     if (!term) return true;
     return [song.title, song.fileName, song.lyrics, song.style].some((value) => value.toLowerCase().includes(term));
   });
+
+  function resetFilters() {
+    setTrackFilter("all");
+    setFormatFilter("all");
+    setStoreFilter("all");
+  }
+
+  // The panel is a plain popover, so clicking elsewhere or pressing Escape closes it. A click that
+  // starts on the filter button itself must not be swallowed, otherwise the button cannot toggle.
+  const filterAnchor = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!filtersOpen) return;
+    const onPointerDown = (event: MouseEvent) => {
+      if (!filterAnchor.current?.contains(event.target as Node)) setFiltersOpen(false);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setFiltersOpen(false);
+    };
+    document.addEventListener("mousedown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [filtersOpen]);
 
   return <section className="standard-page page-scroll library-page">
     <div className="page-heading row-heading">
@@ -148,7 +230,31 @@ export function LibraryPage({ focusStem = "", onFocusHandled, onJobsCreated, set
       </div>
       <div className="library-tools">
         <label><Search /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="제목, 가사, 스타일 검색" /></label>
-        <button aria-label="필터"><SlidersHorizontal /></button>
+        <div className="filter-anchor" ref={filterAnchor}>
+          <button
+            type="button"
+            className={filtersOpen || activeFilterCount ? "active" : ""}
+            aria-label="필터"
+            aria-expanded={filtersOpen}
+            title={activeFilterCount ? `필터 ${activeFilterCount}개 적용 중` : "필터"}
+            onClick={() => setFiltersOpen((open) => !open)}
+          >
+            <SlidersHorizontal />
+            {activeFilterCount > 0 && <b className="filter-badge">{activeFilterCount}</b>}
+          </button>
+          {filtersOpen && <div className="filter-panel" role="group" aria-label="보관함 필터">
+            <FilterGroup label="트랙" options={TRACK_FILTERS} value={trackFilter} onChange={setTrackFilter} />
+            <FilterGroup label="형식" options={FORMAT_FILTERS} value={formatFilter} onChange={setFormatFilter} />
+            <FilterGroup label="보관" options={STORE_FILTERS} value={storeFilter} onChange={setStoreFilter} />
+            <div className="filter-panel-footer">
+              <span>{songs.length}곡 중 {visible.length}곡</span>
+              <button type="button" className="ghost-button" disabled={!activeFilterCount} onClick={resetFilters}>필터 초기화</button>
+            </div>
+          </div>}
+        </div>
+        <button type="button" aria-label="보관함 새로 고침" title="보관함 새로 고침" disabled={loading || reloading} onClick={() => void load(true)}>
+          {reloading ? <LoaderCircle className="spin" /> : <RefreshCw />}
+        </button>
         <button type="button" className="soft-button" disabled={Boolean(coverProgress) || !songs.some((song) => song.format === "mp4")} onClick={() => void recoverAll()}>
           {coverProgress ? <LoaderCircle className="spin" /> : <ImagePlus />} 앨범 사진 전부 바꾸기
         </button>
@@ -253,6 +359,27 @@ export function LibraryPage({ focusStem = "", onFocusHandled, onJobsCreated, set
         onJobsCreated?.([job]);
       }} onClose={() => setSelected(null)} onCoverChanged={() => { setCoverVersion((value) => value + 1); void load(); }} />}
   </section>;
+}
+
+/** One row of filter chips. Generic over the option lists so each row stays a single line. */
+function FilterGroup<T extends string>({ label, options, value, onChange }: {
+  label: string;
+  options: readonly { value: T; label: string }[];
+  value: T;
+  onChange: (value: T) => void;
+}) {
+  return <div className="filter-group">
+    <span className="filter-group-label">{label}</span>
+    <div className="filter-chips">
+      {options.map((option) => <button
+        key={option.value}
+        type="button"
+        className={option.value === value ? "on" : ""}
+        aria-pressed={option.value === value}
+        onClick={() => onChange(option.value)}
+      >{option.label}</button>)}
+    </div>
+  </div>;
 }
 
 /** The album picture of a video song; falls back to the music icon if it cannot be read. */

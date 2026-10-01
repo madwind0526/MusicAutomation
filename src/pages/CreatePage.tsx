@@ -14,6 +14,13 @@ const sampleLyrics = `[Verse 1]\n낯선 새벽 끝에 번지는 불빛\n조용�
 
 const sampleInstrumental = `보컬 없이 기타와 신스가 중심이 됩니다.\n\n[Intro] 아르페지오 기타 아웃트로\n[Verse] 클린 기타와 딥 신스 패드\n[Chorus] 일렉트릭 기타 리드, 드럼 인\n[Outro] 페이드 아웃`;
 
+/** A batch can skip a whole song or just one of its tracks, so the message names whichever applies. */
+function skippedText(items: { song?: number; language?: SongLanguage; error: string }[]) {
+  return items
+    .map((item) => `${item.song ? `${item.song}번째 곡 ` : ""}${item.language ? `${LANGUAGE_LABELS[item.language]}: ` : ""}${item.error}`)
+    .join(" / ");
+}
+
 // The server runs these in one request, so the label advances on a timer while it waits.
 const AUTO_STEP_ORDER = [
   "주제를 고르는 중",
@@ -41,6 +48,8 @@ interface SongForm {
   baseStyle: string;
   translations: SongTranslation[];
   mode: SongMode;
+  /** The topic was picked by the app rather than typed. */
+  directionPicked?: boolean;
 }
 
 export function CreatePage({ settings, onJobsCreated, onOpenSettings }: CreatePageProps) {
@@ -155,10 +164,11 @@ export function CreatePage({ settings, onJobsCreated, onOpenSettings }: CreatePa
         title: result.title,
         lyrics: result.lyrics,
         styles: result.styles,
-        selectedStyleIndex: 0,
+        selectedStyleIndex: result.selectedStyleIndex,
         baseStyle: result.baseStyle,
         translations: result.translations,
         mode: result.mode,
+        directionPicked: result.directionPicked,
       };
       setDirection(form.direction);
       setTitle(form.title);
@@ -168,10 +178,10 @@ export function CreatePage({ settings, onJobsCreated, onOpenSettings }: CreatePa
       setTranslations(form.translations);
       setSelectedStyleIndex(form.selectedStyleIndex);
       if (form.mode !== mode) setMode(form.mode);
-      const failed = result.skipped.map((item) => `${LANGUAGE_LABELS[item.language]}: ${item.error}`).join(" / ");
+      const failed = skippedText(result.skipped);
       setMessage([
         result.directionPicked ? "주제를 골랐습니다." : "방향대로 준비했습니다.",
-        failed ? `번역 실패: ${failed}` : "",
+        failed ? `실패: ${failed}` : "",
       ].filter(Boolean).join(" "));
       // Preparing only took the first request; generation and upload run from here without a
       // second click, which is the whole point of the random button.
@@ -222,12 +232,13 @@ export function CreatePage({ settings, onJobsCreated, onOpenSettings }: CreatePa
         outputFormat: format,
         outputRoot,
         count,
+        randomDirection: form.directionPicked === true,
         upload: uploadAfter,
       });
       // Remembered only once the songs are really queued, so it is the value that was last used.
       if (usesInstrumental && instLoraChoice) rememberInstrumentalLora(instLoraChoice, instLoraStrength);
-      onJobsCreated(result.songs.map((song) => previewJob({ title: song.title, outputFormat: format, mode: song.language === "inst" ? "instrumental" : songMode, count, language: song.language }, song.jobId)));
-      const failed = result.skipped.map((item) => `${LANGUAGE_LABELS[item.language]}: ${item.error}`).join(" / ");
+      onJobsCreated(result.songs.map((song) => previewJob({ title: song.title, outputFormat: format, mode: song.language === "inst" ? "instrumental" : songMode, count: 1, language: song.language }, song.jobId)));
+      const failed = skippedText(result.skipped);
       setMessage(`${result.songs.length}개 트랙을 생성 큐에 넣었습니다.${failed ? ` 실패: ${failed}` : ""}`);
     } catch (cause) {
       setMessage(cause instanceof Error ? cause.message : "노래를 만들지 못했습니다.");
@@ -331,7 +342,7 @@ export function CreatePage({ settings, onJobsCreated, onOpenSettings }: CreatePa
           {postProcess && <div className="setting-block"><label>후처리 프리셋</label><div className="select-wrap"><select value={preset} onChange={(e) => setPreset(e.target.value)}><option value="mastering-1">mastering-1</option><option value="mastering-2">mastering-2</option><option value="broadcast">broadcast</option></select><ChevronDown /></div></div>}
           <div className="setting-block"><label>출력 형식</label>{skipsUpload && <small className="field-warn">MP3/WAV는 YouTube에 올릴 수 없어 자동 업로드가 건너뛰어집니다. 업로드하려면 MP4를 선택하세요.</small>}<div className="format-picker">{(["wav", "mp3", "mp4"] as OutputFormat[]).map((item) => <button key={item} className={format === item ? "active" : ""} onClick={() => setFormat(item)}>{item.toUpperCase()}{item === "mp4" && <small>영상</small>}</button>)}</div></div>
           <div className="setting-block"><label>저장 폴더</label><div className="path-input"><input value={outputRoot} onChange={(e) => setOutputRoot(e.target.value)} placeholder="기본: 프로젝트의 output 폴더" /><button type="button" aria-label="저장 폴더 선택" onClick={chooseOutputRoot}><FolderOpen /></button></div><small>저장 위치: {`{폴더}\\YYMMDD-일련 번호.${format}`} (가사·스타일 txt 포함)</small></div>
-          <div className="setting-block"><label>만들 곡 수</label><div className="number-stepper"><button onClick={() => setCount(Math.max(1, count - 1))}>−</button><input type="number" min="1" max="100" value={count} onChange={(e) => setCount(Math.min(100, Math.max(1, Number(e.target.value))))} /><button onClick={() => setCount(Math.min(100, count + 1))}>＋</button></div></div>
+          <div className="setting-block"><label>만들 곡 수</label><div className="number-stepper"><button onClick={() => setCount(Math.max(1, count - 1))}>−</button><input type="number" min="1" max="100" value={count} onChange={(e) => setCount(Math.min(100, Math.max(1, Number(e.target.value))))} /><button onClick={() => setCount(Math.min(100, count + 1))}>＋</button></div><small>2곡 이상이면 첫 곡을 제외한 나머지는 방향에서 새로 써서, 곡마다 다른 가사·다른 스타일이 됩니다.</small></div>
           <div className="upload-summary"><div><span>YouTube 업로드 채널</span>{!uploadAfter && <b>업로드 안 함</b>}</div>{languages.filter((language) => mode === "melody" || language === "ko").map((language) => { const channel = channelFor(language); return <p key={language}>{LANGUAGE_LABELS[language]} → {channel ? channel.channelName : "채널 연결 안 됨 (업로드 안 함)"}</p>; })}<label className="upload-hold"><input type="checkbox" checked={uploadAfter} onChange={(event) => setUploadAfter(event.target.checked)} /> 만든 뒤 YouTube에 자동 업로드</label><button onClick={onOpenSettings}>계정 설정</button></div>
           <div className="setting-block">
             <label>배치 생성 <em>{languages.length}개 · 총 {trackCount * count}곡</em></label>

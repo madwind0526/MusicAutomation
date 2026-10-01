@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { FileAudio, FolderOpen, ImagePlus, LoaderCircle, Pause, Play, Search, SlidersHorizontal, Trash2, X } from "lucide-react";
+import { FileAudio, FolderOpen, ImagePlus, LoaderCircle, Pause, Play, RefreshCw, Search, SlidersHorizontal, Trash2, X } from "lucide-react";
 import { api } from "../api";
 import type { LibrarySong } from "../types";
 
@@ -17,6 +17,8 @@ export function LibraryPage({ focusStem = "", onFocusHandled }: { focusStem?: st
   const [pendingDelete, setPendingDelete] = useState<LibrarySong | null>(null);
   const [selected, setSelected] = useState<LibrarySong | null>(null);
   const [coverProgress, setCoverProgress] = useState("");
+  // The card whose album picture is being remade right now.
+  const [refreshingId, setRefreshingId] = useState("");
   // Bumped after a picture is swapped so the player and any open video reload the rebuilt file.
   const [coverVersion, setCoverVersion] = useState(0);
 
@@ -62,6 +64,21 @@ export function LibraryPage({ focusStem = "", onFocusHandled }: { focusStem?: st
     if (match) setSelected(match);
     onFocusHandled?.();
   }, [focusStem, loading, songs, onFocusHandled]);
+
+  const refreshCover = useCallback(async (song: LibrarySong) => {
+    setRefreshingId(song.id);
+    setError("");
+    setNotice("");
+    try {
+      await api.recoverCover(song.id);
+      await load();
+      setNotice(`'${song.title}'의 앨범 사진을 새로 만들었습니다.`);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "앨범 사진을 바꾸지 못했습니다.");
+    } finally {
+      setRefreshingId("");
+    }
+  }, [load]);
 
   // One song at a time: ComfyUI and the web lookup are slow, and the server only rebuilds one video at once.
   const recoverAll = useCallback(async () => {
@@ -132,10 +149,22 @@ export function LibraryPage({ focusStem = "", onFocusHandled }: { focusStem?: st
       >
         <div className="song-card-cover">
           {song.format === "mp4"
-            ? <CoverImage song={song} />
+            ? <CoverImage song={song} busy={refreshingId === song.id} />
             : <FileAudio />}
           <span>{song.format.toUpperCase()}</span>
         </div>
+        {song.format === "mp4" && <button
+          type="button"
+          className="song-card-refresh delete-button"
+          aria-label={`${song.title} 앨범 사진 새로 만들기`}
+          title="앨범 사진 새로 만들기"
+          disabled={Boolean(refreshingId) || Boolean(coverProgress)}
+          onClick={(event) => {
+            // The whole card opens the player, so this click must not bubble into it.
+            event.stopPropagation();
+            void refreshCover(song);
+          }}
+        >{refreshingId === song.id ? <LoaderCircle className="spin" /> : <RefreshCw />}</button>}
         <button
           type="button"
           className="song-card-delete delete-button"
@@ -164,12 +193,12 @@ export function LibraryPage({ focusStem = "", onFocusHandled }: { focusStem?: st
 }
 
 /** The album picture of a video song; falls back to the music icon if it cannot be read. */
-function CoverImage({ song }: { song: LibrarySong }) {
+function CoverImage({ song, busy }: { song: LibrarySong; busy: boolean }) {
   const [failed, setFailed] = useState(false);
   useEffect(() => setFailed(false), [song.id, song.modifiedAt]);
   if (failed) return <FileAudio />;
   return <img
-    className="song-card-image"
+    className={`song-card-image${busy ? " song-card-image-busy" : ""}`}
     src={`/api/library/thumb/${encodeURIComponent(song.id)}?v=${encodeURIComponent(song.modifiedAt ?? "")}`}
     alt=""
     loading="lazy"
@@ -251,7 +280,7 @@ function AudioBar({ src, title }: { src: string; title: string }) {
     if (audio.error) setStatus("error");
     else if (audio.readyState >= 1) {
       readDuration();
-      if (audio.readyState >= 3) setStatus("ready");
+      setStatus("ready");
     }
   }, [src]);
 
@@ -282,11 +311,10 @@ function AudioBar({ src, title }: { src: string; title: string }) {
     <audio
       ref={audioRef}
       src={src}
-      autoPlay
-      preload="auto"
+      preload="metadata"
       onPlay={() => setPlaying(true)}
       onPause={() => setPlaying(false)}
-      onLoadedMetadata={readDuration}
+      onLoadedMetadata={() => { readDuration(); setStatus((current) => (current === "error" ? current : "ready")); }}
       onDurationChange={readDuration}
       onTimeUpdate={(event) => setCurrent(event.currentTarget.currentTime)}
       onCanPlay={() => setStatus("ready")}

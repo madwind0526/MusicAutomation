@@ -2641,3 +2641,27 @@ input[type="range"]::-webkit-slider-thumb {
   padding: 0 12px;
   color: var(--text);
 }
+
+/* Refresh sits left of the delete button in the card's top-right corner. */
+.song-card-refresh {
+  position: absolute;
+  top: 9px;
+  right: 42px;
+  z-index: 2;
+}
+
+.song-card-refresh:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: #2b2436;
+  color: #fff;
+}
+
+.song-card-refresh:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.song-card-image-busy {
+  filter: blur(3px) brightness(0.6);
+  transition: filter 0.2s;
+}

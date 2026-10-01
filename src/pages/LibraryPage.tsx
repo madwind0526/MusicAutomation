@@ -1,13 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Check, FileAudio, FolderOpen, ImagePlus, LoaderCircle, Music4, Pause, Pencil, Play, RefreshCw, Search, SlidersHorizontal, Trash2, X } from "lucide-react";
+import { Check, FileAudio, FolderOpen, ImagePlus, LoaderCircle, Music4, Pause, Pencil, Play, RefreshCw, Search, SlidersHorizontal, Trash2, Upload, X } from "lucide-react";
 import { api } from "../api";
-import type { GenerationJob, LibrarySong } from "../types";
+import type { AppSettings, GenerationJob, LibrarySong } from "../types";
+import { LANGUAGE_LABELS } from "../types";
+
+const PRIVACY_LABELS = { private: "비공개", unlisted: "일부 공개", public: "공개" } as const;
 
 /**
  * The library reads the output folder rather than the job list, so it shows songs that were
  * generated in an earlier session and pairs each one with its -lyric.txt / -style.txt sidecars.
  */
-export function LibraryPage({ focusStem = "", onFocusHandled, onJobsCreated }: { focusStem?: string; onFocusHandled?: () => void; onJobsCreated?: (jobs: GenerationJob[]) => void }) {
+export function LibraryPage({ focusStem = "", onFocusHandled, onJobsCreated, settings }: { focusStem?: string; onFocusHandled?: () => void; onJobsCreated?: (jobs: GenerationJob[]) => void; settings?: AppSettings }) {
   const [songs, setSongs] = useState<LibrarySong[]>([]);
   const [outputRoot, setOutputRoot] = useState("");
   const [archiveRoot, setArchiveRoot] = useState("");
@@ -20,6 +23,9 @@ export function LibraryPage({ focusStem = "", onFocusHandled, onJobsCreated }: {
   const [coverProgress, setCoverProgress] = useState("");
   // The card whose album picture is being remade right now.
   const [refreshingId, setRefreshingId] = useState("");
+  // The card being uploaded to YouTube right now (one at a time: an upload takes a while).
+  const [uploadingId, setUploadingId] = useState("");
+
   // Bumped after a picture is swapped so the player and any open video reload the rebuilt file.
   const [coverVersion, setCoverVersion] = useState(0);
 
@@ -81,6 +87,28 @@ export function LibraryPage({ focusStem = "", onFocusHandled, onJobsCreated }: {
       setRefreshingId("");
     }
   }, [load]);
+
+  const channelFor = (song: LibrarySong) => settings?.youtubeAccounts.find((account) => account.role === song.track && account.connected);
+
+  const uploadToYoutube = useCallback(async (song: LibrarySong) => {
+    const channel = settings?.youtubeAccounts.find((account) => account.role === song.track && account.connected);
+    if (!channel) return;
+    const privacy = PRIVACY_LABELS[settings?.youtubePrivacyStatus ?? "private"];
+    const after = settings?.afterUpload === "move" ? "올린 뒤 파일은 보관 폴더로 이동됩니다." : settings?.afterUpload === "delete" ? "올린 뒤 영상 파일은 삭제됩니다." : "올린 뒤에도 파일은 그대로 둡니다.";
+    if (!window.confirm(`'${song.title}'을(를) ${LANGUAGE_LABELS[song.track]} 채널(${channel.channelName})에 올립니다.\n공개 상태: ${privacy}\n${after}\n\n올릴까요?`)) return;
+    setUploadingId(song.id);
+    setError("");
+    setNotice("");
+    try {
+      const result = await api.uploadSongToYoutube(song.id);
+      await load();
+      setNotice(`'${song.title}' 업로드 완료 (${result.accountLabel}): ${result.url}${result.localState === "moved" ? " · 보관 폴더로 이동했습니다." : ""}${result.localError ? ` · ${result.localError}` : ""}`);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "YouTube에 올리지 못했습니다.");
+    } finally {
+      setUploadingId("");
+    }
+  }, [settings, load]);
 
   // One song at a time: ComfyUI and the web lookup are slow, and the server only rebuilds one video at once.
   const recoverAll = useCallback(async () => {
@@ -160,6 +188,27 @@ export function LibraryPage({ focusStem = "", onFocusHandled, onJobsCreated }: {
           <span>{song.format.toUpperCase()}</span>
           {song.archived && <em className="archive-badge" title={`보관 폴더로 이동됨: ${song.root}`}>보관됨</em>}
         </div>
+        {song.upload
+          ? <a
+            className="song-card-uploaded"
+            href={song.upload.url}
+            target="_blank"
+            rel="noreferrer"
+            onClick={(event) => event.stopPropagation()}
+            title={`YouTube에 올라감 · ${song.upload.accountLabel}`}
+          ><Check size={12} /> 업로드됨</a>
+          : song.format === "mp4" && !song.archived && <button
+            type="button"
+            className="song-card-upload"
+            aria-label={`${song.title} YouTube 올리기`}
+            title={channelFor(song) ? `${LANGUAGE_LABELS[song.track]} 채널(${channelFor(song)?.channelName})에 올리기` : `${LANGUAGE_LABELS[song.track]} 채널이 연결되어 있지 않습니다`}
+            disabled={!channelFor(song) || Boolean(uploadingId) || Boolean(refreshingId) || Boolean(coverProgress)}
+            onClick={(event) => {
+              // The whole card opens the player, so this click must not bubble into it.
+              event.stopPropagation();
+              void uploadToYoutube(song);
+            }}
+          >{uploadingId === song.id ? <LoaderCircle className="spin" size={12} /> : <Upload size={12} />} YouTube</button>}
         {song.format === "mp4" && <button
           type="button"
           className="song-card-refresh delete-button"

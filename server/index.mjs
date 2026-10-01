@@ -24,7 +24,9 @@ import { readLibrary, deleteLibrarySong } from "./services/library.mjs";
 import { YouTubeUploader, isYouTubeVideoFile } from "./services/youtube.mjs";
 import { applyAfterUpload } from "./services/after-upload.mjs";
 import { updateLibrarySong } from "./services/library-edit.mjs";
-import { buildRegenerationRequest } from "./services/regenerate.mjs";
+import { uploadLibrarySong, youtubeMetadata } from "./services/library-upload.mjs";
+import { createUploadRegistry } from "./services/upload-registry.mjs";
+import { buildRegenerationRequest, detectTrack } from "./services/regenerate.mjs";
 import { buildSongVideo, createVideoComposer, extractAudio } from "./services/song-video.mjs";
 import { createAuthorizationUrl, linkYoutubeChannel } from "./services/youtube-oauth.mjs";
 import {
@@ -65,6 +67,9 @@ const songYueClient = new SongYueClient({
   baseUrl: envValue(process.env, "SONGYUE2_API_URL", "SONGYUE_API_URL") || undefined,
 });
 const youTubeUploader = new YouTubeUploader();
+// Which songs are already on YouTube, keyed by file stem, so the library can show it and never upload twice.
+const uploadRegistry = createUploadRegistry(path.join(ROOT, "data", "runtime", "uploads.json"));
+const libraryUploadsInFlight = new Set();
 const pendingAuthorizations = new Map();
 
 function sendJson(response, status, body) {
@@ -135,21 +140,32 @@ async function uploadSong(result, job, _index, options = {}) {
   const style = job.request.style;
   // An instrumental job's lyric is just the "[Instrumental]" marker SongYUE2 needs, which would
   // be the entire video description if it were pasted in.
-  const description =
-    job.request.mode === "instrumental"
-      ? `${job.request.title || "Music Automation"}\n\nMusic Automation 연주곡`
-      : [job.request.title || "Music Automation", "", job.request.lyric].filter(Boolean).join("\n");
+  const metadata = youtubeMetadata({
+    title: job.request.title || result.fileName,
+    lyrics: job.request.lyric,
+    style,
+    instrumental: job.request.mode === "instrumental",
+  });
   const { youtube } = await settingsService.load();
   const video = await youTubeUploader.uploadFile({
     account,
     filePath: result.path,
-    title: job.request.title || result.fileName,
-    description,
-    tags: [style, job.request.mode].filter(Boolean),
+    ...metadata,
     privacyStatus: youtube.privacyStatus,
   });
   // Only a video that really reached YouTube may be moved or deleted from this machine.
-  if (video.id) await applyAfterUpload(result, { ...youtube, title: job.request.title });
+  if (video.id) {
+    await uploadRegistry.record(result.stem, {
+      videoId: video.id,
+      url: `https://www.youtube.com/watch?v=${video.id}`,
+      accountId: account.id,
+      accountLabel: account.label,
+      role: job.meta?.language ?? "ko",
+      title: job.request.title,
+      uploadedAt: new Date().toISOString(),
+    });
+    await applyAfterUpload(result, { ...youtube, title: job.request.title });
+  }
   return {
     accountId: account.id,
     accountLabel: account.label,
@@ -256,12 +272,35 @@ async function readAllSongs(settings) {
 async function handleLibrary(response) {
   const settings = await settingsService.load();
   const { outputRoot, archiveRoot, songs } = await readAllSongs(settings);
+  const uploads = await uploadRegistry.all();
   // The audio src is a same-origin API route so the popup player does not need file:// access.
   sendJson(response, 200, {
     outputRoot,
     archiveRoot,
-    songs: songs.map((song) => ({ ...song, audioUrl: `/api/library/audio/${encodeURIComponent(song.id)}` })),
+    songs: songs.map((song) => ({
+      ...song,
+      audioUrl: `/api/library/audio/${encodeURIComponent(song.id)}`,
+      track: detectTrack(song),
+      upload: uploads[song.stem] ?? null,
+    })),
   });
+}
+
+// Uploads one library song to the channel of its track and then moves it like an automatic upload does.
+async function handleLibraryUpload(id, response) {
+  const settings = await settingsService.load();
+  const { songs } = await readAllSongs(settings);
+  const song = songs.find((item) => item.id === id);
+  if (!song) throw new SongYueError("해당 음악을 찾을 수 없습니다.", { code: "SONG_NOT_FOUND", status: 404 });
+  if (libraryUploadsInFlight.has(id)) {
+    throw new SongYueError("이 곡은 이미 업로드 중입니다.", { code: "UPLOAD_IN_PROGRESS", status: 409 });
+  }
+  libraryUploadsInFlight.add(id);
+  try {
+    sendJson(response, 200, await uploadLibrarySong({ song, settings, uploader: youTubeUploader, registry: uploadRegistry }));
+  } finally {
+    libraryUploadsInFlight.delete(id);
+  }
 }
 
 /**
@@ -716,6 +755,8 @@ const server = createServer(async (request, response) => {
     if (libraryThumb && method === "GET") return await handleLibraryThumb(decodeURIComponent(libraryThumb[1]), response);
     const libraryCover = /^\/api\/library\/([^/]+)\/cover$/.exec(pathname);
     if (libraryCover && method === "POST") return await handleLibraryCover(decodeURIComponent(libraryCover[1]), response);
+    const libraryUpload = /^\/api\/library\/([^/]+)\/upload$/.exec(pathname);
+    if (libraryUpload && method === "POST") return await handleLibraryUpload(decodeURIComponent(libraryUpload[1]), response);
     const libraryRegenerate = /^\/api\/library\/([^/]+)\/regenerate$/.exec(pathname);
     if (libraryRegenerate && method === "POST") return await handleLibraryRegenerate(decodeURIComponent(libraryRegenerate[1]), response);
     const librarySong = /^\/api\/library\/([^/]+)$/.exec(pathname);

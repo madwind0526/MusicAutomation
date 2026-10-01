@@ -180,10 +180,23 @@ export interface LibrarySong {
   modifiedAt: string | null;
   size: number | null;
   audioUrl: string;
+  /** Which track the song is (read back from its lyric): decides the YouTube channel it goes to. */
+  track: SongLanguage;
+  /** The YouTube video this song was uploaded as, or null if it has not been uploaded. */
+  upload: LibraryUpload | null;
   /** True when the song has been moved to the archive folder after uploading. */
   archived: boolean;
   /** The folder the song's files are in. */
   root: string;
+}
+
+export interface LibraryUpload {
+  videoId: string;
+  url: string;
+  accountLabel: string;
+  role: SongLanguage;
+  title: string;
+  uploadedAt: string;
 }
 
 export interface Library {

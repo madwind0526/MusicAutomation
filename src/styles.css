@@ -2824,3 +2824,54 @@ input[type="range"]::-webkit-slider-thumb {
   height: 14px;
   accent-color: var(--accent);
 }
+
+/* Upload button (or the "uploaded" link) in the card's top-left corner; the archive badge moves to the bottom-left. */
+.song-card-upload,
+.song-card-uploaded {
+  position: absolute;
+  top: 9px;
+  left: 9px;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 27px;
+  padding: 0 9px;
+  border-radius: 6px;
+  font-size: 10px;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.song-card-upload {
+  border: 1px solid #6b3f4a;
+  background: #2a1b21;
+  color: #ffc1c7;
+}
+
+.song-card-upload:hover:not(:disabled) {
+  border-color: #e2707c;
+  background: #3a2229;
+  color: #fff;
+}
+
+.song-card-upload:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.song-card-uploaded {
+  border: 1px solid #356048;
+  background: #10241d;
+  color: #7fd6b8;
+}
+
+.song-card-uploaded:hover {
+  border-color: #46a58a;
+  color: #fff;
+}
+
+.archive-badge {
+  top: auto;
+  bottom: 8px;
+}

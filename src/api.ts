@@ -48,6 +48,11 @@ export const api = {
   getLibrary: () => request<Library>("/library"),
   updateSong: (id: string, patch: { title?: string; lyrics?: string; style?: string }) =>
     request<{ id: string; title: string; lyrics: string; style: string }>(`/library/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(patch) }),
+  uploadSongToYoutube: (id: string) =>
+    request<{ videoId: string; url: string; accountLabel: string; track: SongLanguage; localState: "kept" | "moved" | "deleted"; localError: string }>(
+      `/library/${encodeURIComponent(id)}/upload`,
+      { method: "POST" },
+    ),
   regenerateSong: (id: string) =>
     request<{ job: GenerationJob }>(`/library/${encodeURIComponent(id)}/regenerate`, { method: "POST" }),
   recoverCover: (id: string) =>

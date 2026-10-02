@@ -19,8 +19,9 @@ function llmError(message, { code = "LLM_ERROR", status = 400 } = {}) {
 // The user approved a 355-character style prompt as the reference, and said a little over is fine
 // while a runaway prompt is not. So there are two numbers: a target the prompt asks for, and a
 // generous hard cap that only trips on a prompt that is genuinely out of hand.
-export const TARGET_STYLE_PROMPT_CHARS = 355;
-export const MAX_STYLE_PROMPT_CHARS = 500;
+export const TARGET_STYLE_PROMPT_CHARS = 550;
+// SongYUE2 takes up to 4000 characters of style, so this is only a guard against a runaway answer.
+export const MAX_STYLE_PROMPT_CHARS = 1200;
 
 // Total model calls allowed for one style, including the retry that feeds back the measured length.
 const MAX_STYLE_ATTEMPTS = 3;
@@ -239,6 +240,7 @@ Answer with one JSON object only, no commentary and no code fence.
 Rules:
 - Write "title" in natural Korean, as a short song title.
 - Write "lyrics" in natural Korean, the way a Korean singer would actually sing it.
+- Write like a singer-songwriter's diary entry sung aloud: concrete, personal images and honest feeling, not slogans or generic pop phrases.
 - Use English section tags in the lyrics: [Intro], [Verse], [Pre-Chorus], [Chorus], [Post-Chorus], [Bridge], [Outro].
 - Put each tag on its own line, followed by a blank line before the next tag.
 - Keep the lyrics singable: consistent syllable counts per line, no prose paragraphs, no annotations.`;
@@ -247,9 +249,19 @@ Rules:
 // genre / name / prompt are all English: the style text is what SongYUE2 reads and what gets saved
 // into {serial}-style.txt, and the user asked for it in English.
 const STYLE_FORMAT_EXAMPLE =
-  "Style: Korean acoustic folk ballad with warm vocals, Fingerstyle acoustic guitar and light percussion create a gentle, storytelling atmosphere, " +
-  "Vocals are intimate, natural, with spoken-like delivery in the intro, Tempo medium-slow, emphasizing sincerity and simplicity, " +
-  "Mood: nostalgic, reflective, like sharing quiet thoughts while walking around a lake";
+  "Style: Korean soul ballad with warm, expressive vocals, Smooth electric piano and mellow bass groove lead the arrangement, " +
+  "Vocals are emotional, dynamic, with subtle vibrato and heartfelt delivery, Tempo slow to medium, emphasizing sincerity and groove, " +
+  "Mood: nostalgic, reflective, like uncovering hidden truths with deep emotion";
+
+// More prompts that produced the vocals the user likes; the model sees them next to the reference.
+export const STYLE_FORMAT_EXTRA_EXAMPLES = Object.freeze([
+  "Style: Korean R&B ballad with smooth neo-soul influence, Electric piano and mellow bass groove lead the arrangement, " +
+    "Vocals are intimate, breathy, and emotional, with spoken-like delivery in the intro, Tempo slow to medium, emphasizing groove and atmosphere, " +
+    "Mood: nostalgic, contemplative, like recalling past conversations late at night",
+  "Style: Minimal soul with sparse instrumentation, Solo electric piano and soft bass with minimal percussion, " +
+    "Vocals are close-mic'd, raw, almost whispered, emphasizing vulnerability, Tempo slow around 60-70 BPM, focusing on silence and space, " +
+    "Mood: intimate, fragile, like a diary entry sung with soulful emotion",
+]);
 
 // Several styles per song, so the one that is actually used can be picked at random instead of always
 // taking the model's first answer. The array shape was kept from the start so going back to several
@@ -262,13 +274,18 @@ Answer with one JSON object only, no commentary and no code fence.
 Rules:
 - Put exactly ${STYLE_COUNT} styles in "styles". They are alternatives for the same lyrics, so they must differ from each other in genre, tempo and instrumentation - never give the same genre twice.
 - Write "genre", "name" and "prompt" in English.
-- Aim for about ${TARGET_STYLE_PROMPT_CHARS} characters, roughly 45 to 55 words. Staying near that is what matters; a little over is fine, but do not run past ${MAX_STYLE_PROMPT_CHARS} characters.
+- The voice is a real human singer, not a polished pop voice: raw, soulful, intimate and emotionally honest, with natural dynamics and heartfelt delivery. Keep whatever voice character the direction asks for (its gender, its range, its closeness), but describe it as emotional and expressive rather than cute, boyish, bright or glossy.
+- Keep the arrangement sparse and organic: two to four instruments that lead the song, minimal or soft percussion, and room for silence and space. No stacks of layered synth pads, no electronic pop production.
+- Give the mood some depth: intimate, reflective, bittersweet, nostalgic, introspective or philosophical, even when the direction sounds hopeful. A short image or scene after "like" makes it concrete.
+- Tempo names a pace and usually a BPM or range (for example "slow around 60-70 BPM"), then what the pace emphasises.
+- Aim for about ${TARGET_STYLE_PROMPT_CHARS} characters, roughly ${Math.round(TARGET_STYLE_PROMPT_CHARS / 7.5)} words. Longer is welcome when it adds detail about the voice and the arrangement; staying near that is what matters, but do not run past ${MAX_STYLE_PROMPT_CHARS} characters.
 - Keep only these four comma separated clauses, keeping the labels exactly as "Style:", "Vocals are", "Tempo" and "Mood:":
-  Style: <genre> with <vocal character>, <instrumentation> create(s) a <atmosphere>, Vocals are <vocal delivery detail>, Tempo <tempo>, <what the tempo emphasises>, Mood: <mood, optionally compared to a scene or image>
+  Style: <genre> with <warm, expressive vocal character>, <instrumentation> lead(s) the arrangement, Vocals are <emotional vocal delivery detail>, Tempo <tempo>, emphasizing <what the tempo emphasises>, Mood: <mood, optionally compared to a scene or image>
 - Write "Tempo" as its own clause with no colon, and always write the vocal clause as "Vocals are", never "Vocals:".
 - One short clause per label. No extra clauses, no lists, no production notes, no second sentence, and do not repeat the genre.
-- Use this example as the reference for the structure and for the length (355 characters, 47 words):
-  ${STYLE_FORMAT_EXAMPLE}`;
+- These prompts are the reference for the structure, the length and the way the voice and the arrangement are described; choose the genre yourself:
+  ${STYLE_FORMAT_EXAMPLE}
+  ${STYLE_FORMAT_EXTRA_EXAMPLES.join("\n  ")}`;
 
 /**
  * The four labels are the contract with SongYUE2, and a real run showed the model writing
@@ -539,7 +556,7 @@ Your previous answer still contained Korean letters. Translate every word; no Ha
 export function neutralizeStyleLanguage(prompt, language) {
   if (language === "ko") return String(prompt);
   return String(prompt)
-    .replace(/\b(?:Korean|Korea)\s+(dream\s+pop|pop|ballad|folk|rock|r&b|indie|acoustic|trap|soul|metal|house|lo-fi)\b/gi, "$1")
+    .replace(/\b(?:Korean|Korea)\s+(?=[A-Za-z])/gi, "")
     .replace(/\bKoreans?\b/gi, "the artist")
     .replace(/([,，])\s*([,，])/g, "$1")
     .replace(/\s{2,}/g, " ")

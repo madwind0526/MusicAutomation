@@ -1,13 +1,14 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Sidebar } from "./components/Sidebar";
 import { Topbar } from "./components/Topbar";
 import { FolderPickerHost } from "./components/FolderPickerHost";
+import { PlayerBar, type PlayerRequest } from "./components/PlayerBar";
 import { CreatePage } from "./pages/CreatePage";
 import { LibraryPage } from "./pages/LibraryPage";
 import { QueuePage } from "./pages/QueuePage";
 import { SettingsPage } from "./pages/SettingsPage";
 import { api } from "./api";
-import type { AppSettings, GenerationJob, PageId, SongLanguage } from "./types";
+import type { AppSettings, GenerationJob, LibrarySong, PageId, SongLanguage } from "./types";
 
 const defaultSettings: AppSettings = {
   songyueApiUrl: "http://127.0.0.1:4311",
@@ -40,6 +41,13 @@ export default function App() {
   const [health, setHealth] = useState({ songyue: false, llm: false });
   const [notice, setNotice] = useState("");
   const [focusStem, setFocusStem] = useState("");
+  // The footer player belongs to the app, not to the library page, so a song keeps playing while the page changes.
+  const [player, setPlayer] = useState<PlayerRequest | null>(null);
+  const [playing, setPlaying] = useState(false);
+  // Bumped when a song file is rebuilt (new album picture) so the footer reads the new file.
+  const [songFileVersion, setSongFileVersion] = useState(0);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const playingSongId = player ? player.queue[player.index]?.id ?? "" : "";
 
   useEffect(() => {
     let active = true;
@@ -105,6 +113,24 @@ export default function App() {
   const deleteJob = (id: string) => runJobAction(() => api.deleteJob(id));
   const openJobFolder = (id: string) => runJobAction(() => api.openJobFolder(id));
 
+  /** Plays a song in the footer; asking for the song that is already loaded pauses or resumes it instead. */
+  function playInFooter(song: LibrarySong, queue: LibrarySong[]) {
+    if (player && playingSongId === song.id) {
+      const audio = audioRef.current;
+      if (audio) {
+        if (audio.paused) void audio.play().catch(() => undefined);
+        else audio.pause();
+        return;
+      }
+    }
+    const index = Math.max(0, queue.findIndex((item) => item.id === song.id));
+    setPlayer((current) => ({ queue: queue.length ? queue : [song], index, token: (current?.token ?? 0) + 1 }));
+  }
+
+  const changeFooterSong = useCallback((index: number) => {
+    setPlayer((current) => (current && index >= 0 && index < current.queue.length ? { ...current, index, token: current.token + 1 } : current));
+  }, []);
+
   function playSong(stem: string) {
     setFocusStem(stem);
     setPage("library");
@@ -114,5 +140,5 @@ export default function App() {
     .filter((account) => account.connected && account.role)
     .map((account) => account.role as SongLanguage);
 
-  return <div className="app-shell"><Sidebar page={page} onPageChange={setPage} jobs={jobs} songyueOnline={health.songyue} /><main><Topbar title={titles[page]} health={health} />{page === "create" && <CreatePage settings={settings} onJobsCreated={addJobs} onOpenSettings={() => setPage("settings")} />}{page === "queue" && <QueuePage jobs={jobs} connectedRoles={connectedRoles} notice={notice} onCancel={cancelJob} onRetry={retryJob} onUpload={uploadJob} onDelete={deleteJob} onOpenFolder={openJobFolder} onPlay={playSong} />}{page === "library" && <LibraryPage focusStem={focusStem} onFocusHandled={() => setFocusStem("")} onJobsCreated={addJobs} jobs={jobs} settings={settings} />}{page === "settings" && <SettingsPage settings={settings} onChange={setSettings} />}</main><FolderPickerHost /></div>;
+  return <div className="app-shell"><Sidebar page={page} onPageChange={setPage} jobs={jobs} songyueOnline={health.songyue} /><main><Topbar title={titles[page]} health={health} />{page === "create" && <CreatePage settings={settings} onJobsCreated={addJobs} onOpenSettings={() => setPage("settings")} />}{page === "queue" && <QueuePage jobs={jobs} connectedRoles={connectedRoles} notice={notice} onCancel={cancelJob} onRetry={retryJob} onUpload={uploadJob} onDelete={deleteJob} onOpenFolder={openJobFolder} onPlay={playSong} />}{page === "library" && <LibraryPage focusStem={focusStem} onFocusHandled={() => setFocusStem("")} onJobsCreated={addJobs} jobs={jobs} settings={settings} playingSongId={playingSongId} playing={playing} onPlaySong={playInFooter} onSongFileChanged={() => setSongFileVersion((value) => value + 1)} />}{page === "settings" && <SettingsPage settings={settings} onChange={setSettings} />}{player && <PlayerBar request={player} audioRef={audioRef} version={songFileVersion} onIndexChange={changeFooterSong} onPlayingChange={setPlaying} onClose={() => { setPlayer(null); setPlaying(false); }} />}</main><FolderPickerHost /></div>;
 }

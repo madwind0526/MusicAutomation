@@ -35,7 +35,19 @@ type StoreFilter = (typeof STORE_FILTERS)[number]["value"];
  * The library reads the output folder rather than the job list, so it shows songs that were
  * generated in an earlier session and pairs each one with its -lyric.txt / -style.txt sidecars.
  */
-export function LibraryPage({ focusStem = "", onFocusHandled, onJobsCreated, jobs = [], settings }: { focusStem?: string; onFocusHandled?: () => void; onJobsCreated?: (jobs: GenerationJob[]) => void; jobs?: GenerationJob[]; settings?: AppSettings }) {
+export function LibraryPage({ focusStem = "", onFocusHandled, onJobsCreated, jobs = [], settings, playingSongId = "", playing = false, onPlaySong, onSongFileChanged }: {
+  focusStem?: string;
+  onFocusHandled?: () => void;
+  onJobsCreated?: (jobs: GenerationJob[]) => void;
+  jobs?: GenerationJob[];
+  settings?: AppSettings;
+  /** The song loaded in the footer player and whether it is playing right now. */
+  playingSongId?: string;
+  playing?: boolean;
+  /** Starts a song in the footer player; the visible list is the queue the next/previous buttons walk. */
+  onPlaySong?: (song: LibrarySong, queue: LibrarySong[]) => void;
+  onSongFileChanged?: () => void;
+}) {
   const [songs, setSongs] = useState<LibrarySong[]>([]);
   const [outputRoot, setOutputRoot] = useState("");
   const [archiveRoot, setArchiveRoot] = useState("");
@@ -287,10 +299,29 @@ export function LibraryPage({ focusStem = "", onFocusHandled, onJobsCreated, job
           }
         }}
       >
-        <div className="song-card-cover">
+        <div
+          className={`song-card-cover${playingSongId === song.id ? " is-current" : ""}`}
+          role="button"
+          tabIndex={0}
+          aria-label={`${song.title} ${playingSongId === song.id && playing ? "일시정지" : "재생"}`}
+          title={playingSongId === song.id && playing ? "일시정지" : "재생"}
+          onClick={(event) => {
+            // Only the picture plays; the rest of the card opens the details, so this click must not reach it.
+            event.stopPropagation();
+            onPlaySong?.(song, visible);
+          }}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" || event.key === " ") {
+              event.preventDefault();
+              event.stopPropagation();
+              onPlaySong?.(song, visible);
+            }
+          }}
+        >
           {song.format === "mp4"
             ? <CoverImage song={song} busy={refreshingId === song.id} />
             : <FileAudio />}
+          <i className="song-card-play" aria-hidden="true">{playingSongId === song.id && playing ? <Pause /> : <Play />}</i>
           <span>{song.format.toUpperCase()}</span>
           {song.archived && <em className="archive-badge" title={`보관 폴더로 이동됨: ${song.root}`}>보관됨</em>}
         </div>
@@ -350,14 +381,14 @@ export function LibraryPage({ focusStem = "", onFocusHandled, onJobsCreated, job
     {visible.length === 0 && !loading && songs.length > 0 && <p className="library-status">검색 결과가 없습니다.</p>}
 
     {pendingDelete && <DeleteDialog song={pendingDelete} onCancel={() => setPendingDelete(null)} onConfirm={() => void remove(pendingDelete)} />}
-    {selected && <SongDialog song={selected} version={coverVersion} onUpdated={(id, patch) => {
+    {selected && <SongDialog song={selected} version={coverVersion} isCurrent={playingSongId === selected.id} playing={playing} onPlay={() => onPlaySong?.(selected, visible)} onUpdated={(id, patch) => {
       setSongs((current) => current.map((item) => (item.id === id ? { ...item, ...patch } : item)));
       setSelected((current) => (current && current.id === id ? { ...current, ...patch } : current));
     }}
       onRegenerated={(job) => {
         setSelected(null);
         onJobsCreated?.([job]);
-      }} onClose={() => setSelected(null)} onCoverChanged={() => { setCoverVersion((value) => value + 1); void load(); }} />}
+      }} onClose={() => setSelected(null)} onCoverChanged={() => { setCoverVersion((value) => value + 1); onSongFileChanged?.(); void load(); }} />}
   </section>;
 }
 
@@ -453,96 +484,13 @@ function DeleteDialog({ song, onCancel, onConfirm }: { song: LibrarySong; onCanc
   </div>;
 }
 
-/**
- * A custom control bar instead of <audio controls>: the native Edge control bar is painted with a
- * light system background that no stylesheet can override, so it showed up as a white plate in an
- * otherwise dark dialog.
- */
-function AudioBar({ src, title }: { src: string; title: string }) {
-  const audioRef = useRef<HTMLAudioElement>(null);
-  const [playing, setPlaying] = useState(false);
-  const [duration, setDuration] = useState(0);
-  const [current, setCurrent] = useState(0);
-  const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
-
-  const readDuration = () => {
-    const audio = audioRef.current;
-    if (audio && Number.isFinite(audio.duration)) setDuration(audio.duration);
-  };
-
-  // The events are wired as props on the element instead of addEventListener in an effect: a local
-  // server answers so fast that the metadata can already be loaded before an effect runs, and a
-  // missed loadedmetadata left the length at "--:--" for good - the bar looked stuck loading and
-  // seeking never worked. The effect below only covers a song that finished loading before mount.
-  useEffect(() => {
-    setStatus("loading");
-    setDuration(0);
-    setCurrent(0);
-    const audio = audioRef.current;
-    if (!audio) return;
-    if (audio.error) setStatus("error");
-    else if (audio.readyState >= 1) {
-      readDuration();
-      setStatus("ready");
-    }
-  }, [src]);
-
-  const toggle = () => {
-    const audio = audioRef.current;
-    if (!audio) return;
-    if (audio.paused) void audio.play().catch(() => setPlaying(false));
-    else audio.pause();
-  };
-
-  const seek = (ratio: number) => {
-    const audio = audioRef.current;
-    if (!audio || !duration) return;
-    audio.currentTime = Math.min(duration, Math.max(0, ratio * duration));
-    setCurrent(audio.currentTime);
-  };
-
-  const onTrackClick = (event: React.MouseEvent<HTMLDivElement>) => {
-    const box = event.currentTarget.getBoundingClientRect();
-    if (box.width > 0) seek((event.clientX - box.left) / box.width);
-  };
-
-  const ratio = duration > 0 ? current / duration : 0;
-  const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, "0")}`;
-  const label = status === "error" ? "재생할 수 없는 파일입니다" : status === "loading" ? "불러오는 중..." : title;
-
-  return <>
-    <audio
-      ref={audioRef}
-      src={src}
-      preload="metadata"
-      onPlay={() => setPlaying(true)}
-      onPause={() => setPlaying(false)}
-      onLoadedMetadata={() => { readDuration(); setStatus((current) => (current === "error" ? current : "ready")); }}
-      onDurationChange={readDuration}
-      onTimeUpdate={(event) => setCurrent(event.currentTarget.currentTime)}
-      onCanPlay={() => setStatus("ready")}
-      onPlaying={() => setStatus("ready")}
-      onWaiting={() => setStatus("loading")}
-      onError={() => { setStatus("error"); setPlaying(false); }}
-      onEnded={() => { setPlaying(false); setCurrent(0); }}
-    />
-    <div className="song-player">
-      <button type="button" className="player-button" onClick={toggle} aria-label={playing ? "일시정지" : "재생"} disabled={status === "error"}>
-        {playing ? <Pause className="player-icon" /> : <Play className="player-icon" />}
-      </button>
-      <span className="player-time">{clock(current)}</span>
-      <div className="player-track" onClick={onTrackClick} role="presentation">
-        <div className="player-track-fill" style={{ width: `${ratio * 100}%` }} />
-      </div>
-      <span className="player-time">{duration ? clock(duration) : "--:--"}</span>
-      <span className={`player-title${status === "error" ? " player-title-error" : ""}`}>{label}</span>
-    </div>
-  </>;
-}
-
-function SongDialog({ song, version, onClose, onCoverChanged, onUpdated, onRegenerated }: {
+function SongDialog({ song, version, isCurrent, playing, onPlay, onClose, onCoverChanged, onUpdated, onRegenerated }: {
   song: LibrarySong;
   version: number;
+  /** This song is the one loaded in the footer player. */
+  isCurrent: boolean;
+  playing: boolean;
+  onPlay: () => void;
   onClose: () => void;
   onCoverChanged: () => void;
   onUpdated: (id: string, patch: Partial<Pick<LibrarySong, "title" | "lyrics" | "style">>) => void;
@@ -704,7 +652,12 @@ function SongDialog({ song, version, onClose, onCoverChanged, onUpdated, onRegen
         </div>
         <button ref={closeRef} type="button" className="icon-button" onClick={requestClose} aria-label="닫기"><X /></button>
       </header>
-      <AudioBar key={version} src={`${song.audioUrl}?v=${version}`} title={song.title} />
+      <div className="song-player">
+        <button type="button" className="player-button" onClick={onPlay} aria-label={isCurrent && playing ? "일시정지" : "재생"}>
+          {isCurrent && playing ? <Pause className="player-icon" /> : <Play className="player-icon" />}
+        </button>
+        <span className="player-title dialog-player-note">{isCurrent ? (playing ? "하단 플레이어에서 재생 중" : "하단 플레이어에서 일시정지됨") : "누르면 하단 플레이어에서 재생합니다"}</span>
+      </div>
       <div className="song-dialog-body">
         {song.format === "mp4" && <DialogCover song={song} version={version} />}
         <section>

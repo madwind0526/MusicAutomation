@@ -11,6 +11,7 @@ import {
   neutralizeStyleLanguage,
   normalizeStyleLabels,
   STYLE_COUNT,
+  STYLE_FORMAT_EXTRA_EXAMPLES,
   TARGET_STYLE_PROMPT_CHARS,
   translateLyrics,
 } from "./llm.mjs";
@@ -23,6 +24,12 @@ const APPROVED_STYLE =
   "Style: Korean acoustic folk ballad with warm vocals, Fingerstyle acoustic guitar and light percussion create a gentle, storytelling atmosphere, " +
   "Vocals are intimate, natural, with spoken-like delivery in the intro, Tempo medium-slow, emphasizing sincerity and simplicity, " +
   "Mood: nostalgic, reflective, like sharing quiet thoughts while walking around a lake";
+
+// The prompt SongYUE2 produced vocals the user likes with; llm.mjs shows it to the model as the reference.
+const REFERENCE_STYLE =
+  "Style: Korean soul ballad with warm, expressive vocals, Smooth electric piano and mellow bass groove lead the arrangement, " +
+  "Vocals are emotional, dynamic, with subtle vibrato and heartfelt delivery, Tempo slow to medium, emphasizing sincerity and groove, " +
+  "Mood: nostalgic, reflective, like uncovering hidden truths with deep emotion";
 
 const STYLE_GENRES = ["Acoustic Folk", "Jazz Pop", "City Pop", "Lo-fi R&B", "Indie Rock"];
 
@@ -290,14 +297,42 @@ test("스타일 프롬프트가 승인된 형식과 길이를 안내한다", asy
   };
   await generateStylesForLyrics({ direction: "그리움", lyrics: "[Verse]" }, client);
 
-  assert.match(system, /Aim for about 355 characters/);
+  assert.match(system, new RegExp(`Aim for about ${TARGET_STYLE_PROMPT_CHARS} characters`));
   assert.match(system, /"prompt" in English/i);
   assert.match(system, new RegExp(`Put exactly ${STYLE_COUNT} styles`));
   assert.match(system, /never give the same genre twice/);
   for (const label of ["Style:", "Vocals are", "Tempo", "Mood:"]) {
     assert.ok(system.includes(label), `system prompt 에 ${label} 안내가 없음`);
   }
-  assert.ok(system.includes(APPROVED_STYLE), "승인된 예시 문장이 안내에 포함되어야 한다");
+  // The prompt whose songs have the vocals the user likes is the reference the model is shown.
+  assert.ok(system.includes(REFERENCE_STYLE), "기준 예시 문장이 안내에 포함되어야 한다");
+  for (const extra of STYLE_FORMAT_EXTRA_EXAMPLES) assert.ok(system.includes(extra), "추가 예시도 안내에 포함되어야 한다");
+  // The voice is a raw, soulful, intimate human singer, the arrangement sparse, the mood deep - and no word
+  // is banned: the prompts the user likes themselves say "breathy", "whispered" and "close-mic'd".
+  assert.match(system, /raw, soulful, intimate and emotionally honest/);
+  assert.match(system, /sparse and organic/);
+  assert.match(system, /introspective or philosophical/);
+  assert.match(system, /slow around 60-70 BPM/);
+  assert.doesNotMatch(system, /never use the words/i);
+  // Genre stays free: nothing restricts the alternatives to a list of genres.
+  assert.match(system, /choose the genre yourself/);
+});
+
+test("기준 예시는 승인된 네 절 형식이고 길이 안내가 실제 길이와 같다", () => {
+  assert.ok(REFERENCE_STYLE.startsWith("Style: "));
+  for (const label of ["Vocals are", "Tempo", "Mood:"]) assert.ok(REFERENCE_STYLE.includes(label));
+  assert.ok(REFERENCE_STYLE.length <= MAX_STYLE_PROMPT_CHARS);
+  assert.equal(REFERENCE_STYLE.split(/,\s*(?=Vocals are|Tempo|Mood:)/).length, 4);
+});
+
+test("영어·일본어 트랙은 어떤 장르 앞의 Korean도 지운다", () => {
+  assert.equal(
+    neutralizeStyleLanguage("Style: Korean city pop soft rock with warm nostalgic male vocals, Clean guitar", "en"),
+    "Style: city pop soft rock with warm nostalgic male vocals, Clean guitar",
+  );
+  assert.equal(neutralizeStyleLanguage("Style: Korean soul ballad with warm, expressive vocals", "ja"), "Style: soul ballad with warm, expressive vocals");
+  // A bare mention that is not followed by a genre still must not leave the nationality in.
+  assert.equal(neutralizeStyleLanguage("orchestral pop for Koreans", "en").includes("Korean"), false);
 });
 
 test("코드펜스와 뒤에 붙은 설명이 있어도 JSON을 읽는다", async () => {
@@ -317,7 +352,7 @@ test("설명이 앞에 붙어 있어도 JSON을 읽는다", async () => {
 
 test("기준보다 조금 긴 프롬프트는 그대로 받아들인다", async () => {
   // The user said a little over the sample length is fine, only a runaway prompt is a problem.
-  const slightlyLong = `${APPROVED_STYLE} A touch more detail about the arrangement and the mix.`;
+  const slightlyLong = `${APPROVED_STYLE} ${"A touch more detail about the voice and the arrangement. ".repeat(6).trim()}`;
   assert.ok(slightlyLong.length > TARGET_STYLE_PROMPT_CHARS);
   assert.ok(slightlyLong.length <= MAX_STYLE_PROMPT_CHARS);
 
@@ -360,7 +395,7 @@ test("재시도 횟수는 상한이 있다", async () => {
   const client = {
     complete: async () => {
       calls += 1;
-      return JSON.stringify(styleSet(`${APPROVED_STYLE} ${"padding ".repeat(40)}`, ["G1", "G2", "G3", "G4", "G5"]));
+      return JSON.stringify(styleSet(`${APPROVED_STYLE} ${"padding ".repeat(160)}`, ["G1", "G2", "G3", "G4", "G5"]));
     }
   };
   const result = await generateStylesForLyrics({ direction: "그리움", lyrics: "[Verse]" }, client);

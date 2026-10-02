@@ -17,11 +17,15 @@ export const SONG_LANGUAGES = Object.freeze(["ko", "en", "ja", "inst"]);
 
 export const LANGUAGE_LABELS = Object.freeze({ ko: "한국어", en: "영어", ja: "일본어", inst: "악기만" });
 
-/** Korean is the source track, so the boxes only ever add the others. */
+/**
+ * The tracks to render, in the fixed track order. Every box is optional, Korean included: a song is always
+ * written in Korean (the English and Japanese tracks are translated from it), but its Korean track is only
+ * rendered when Korean is checked. Nothing checked falls back to Korean so a request never renders nothing.
+ */
 function normalizeLanguages(input) {
   const raw = Array.isArray(input) ? input : input === undefined ? ["ko"] : [input];
   const selected = SONG_LANGUAGES.filter((language) => raw.includes(language));
-  return ["ko", ...selected.filter((language) => language !== "ko")];
+  return selected.length ? selected : ["ko"];
 }
 
 function messageOf(error) {
@@ -155,8 +159,12 @@ export async function queueSong(input = {}, { client, jobManager, onStep } = {})
     // picture is made, minutes after the song started.
     const cover = { group: randomUUID(), title: written.title, lyrics: written.lyrics, style: written.baseStyle };
 
-    report("song", index > 0 ? `${index + 1}번째 한국어 곡을 생성하는 중` : "한국어 곡을 생성하는 중");
-    songs.push({ language: "ko", title: written.title, jobId: enqueue(jobManager, { ...shared, title: written.title, lyric: written.lyrics, style: written.baseStyle, mode, meta: { language: "ko", cover, ...holdUpload } }) });
+    // An instrumental piece has no tracks to choose from, so it is always rendered; a sung song renders its
+    // Korean track only when Korean is checked.
+    if (mode === "instrumental" || languages.includes("ko")) {
+      report("song", index > 0 ? `${index + 1}번째 한국어 곡을 생성하는 중` : "한국어 곡을 생성하는 중");
+      songs.push({ language: "ko", title: written.title, jobId: enqueue(jobManager, { ...shared, title: written.title, lyric: written.lyrics, style: written.baseStyle, mode, meta: { language: "ko", cover, ...holdUpload } }) });
+    }
 
     if (mode === "melody") {
       for (const language of languages) {

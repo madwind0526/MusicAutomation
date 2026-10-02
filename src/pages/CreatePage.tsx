@@ -97,8 +97,9 @@ export function CreatePage({ settings, onJobsCreated, onOpenSettings }: CreatePa
 
   function toggleLanguage(language: SongLanguage) {
     setLanguages((current) => {
-      if (language === "ko") return current;
-      return current.includes(language) ? current.filter((item) => item !== language) : [...current, language];
+      // At least one track stays checked, otherwise there would be nothing to make. Order follows the track list.
+      if (current.includes(language)) return current.length > 1 ? current.filter((item) => item !== language) : current;
+      return SONG_LANGUAGES.filter((item) => item === language || current.includes(item));
     });
   }
 
@@ -349,8 +350,9 @@ export function CreatePage({ settings, onJobsCreated, onOpenSettings }: CreatePa
             <p className="setting-help">체크한 것마다 곡 수만큼 만들고, 각각 전용 YouTube 채널에 올립니다.</p>
             <div className="language-picker">
               {SONG_LANGUAGES.filter((language) => language !== "inst").map((language) => {
-                const locked = language === "ko";
                 const active = languages.includes(language);
+                // The last checked track cannot be unchecked, so a batch always makes something.
+                const locked = active && languages.length === 1;
                 return <label key={language} className={`language-option${active ? " active" : ""}${locked ? " locked" : ""}`}>
                   <input
                     type="checkbox"
@@ -359,18 +361,18 @@ export function CreatePage({ settings, onJobsCreated, onOpenSettings }: CreatePa
                     onChange={() => toggleLanguage(language)}
                   />
                   <span>{LANGUAGE_LABELS[language]}</span>
-                  {locked && <em>기본</em>}
                 </label>;
               })}
             </div>
             <div className="language-picker instrumental-picker">
               <label className={`language-option${languages.includes("inst") ? " active" : ""}`}>
-                <input type="checkbox" checked={languages.includes("inst")} onChange={() => toggleLanguage("inst")} />
+                <input type="checkbox" checked={languages.includes("inst")} disabled={languages.length === 1 && languages.includes("inst")} onChange={() => toggleLanguage("inst")} />
                 <span>{LANGUAGE_LABELS.inst}</span>
                 <em>멜로디 없는 연주곡</em>
               </label>
             </div>
             {languages.includes("inst") && <InstrumentalLoraSelect loras={settings.instrumentalLoras} value={instLoraChoice} onChange={setInstLoraName} strength={instLoraStrength} onStrengthChange={setInstLoraStrength} strengthValid={instLoraStrengthValid} onOpenSettings={onOpenSettings} />}
+            {mode === "melody" && !languages.includes("ko") && <small>한국어 곡은 만들지 않습니다. 한국어 가사는 번역의 원본으로만 쓰입니다.</small>}
             {extraLanguages.length > 0 && (mode === "instrumental"
               ? <small>연주곡은 가사가 없어 추가 트랙이 적용되지 않습니다.</small>
               : <small>{extraLanguages.map((item) => LANGUAGE_LABELS[item]).join(" · ")} 버전이 {count}곡씩 추가 생성됩니다.</small>)}

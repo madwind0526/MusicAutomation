@@ -327,6 +327,42 @@ test("체크하지 않은 언어는 곡을 만들지 않는다", async () => {
   assert.equal(jobManager.enqueued.length, 2);
 });
 
+test("한국어도 체크를 해제할 수 있고, 해제하면 한국어 곡만 만들지 않는다", async () => {
+  const jobManager = stubJobManager();
+  const client = scriptedClient({ translations: { en: { title: "4 AM", lyrics: EN_LYRICS } } });
+  const result = await queueSong({ ...QUEUE, direction: "창가", languages: ["en", "inst"] }, { client, jobManager });
+
+  assert.deepEqual(result.songs.map((song) => song.language), ["en", "inst"]);
+  assert.deepEqual(jobManager.enqueued.map((job) => job.request.meta.language), ["en", "inst"]);
+  // The Korean lyric is still the source of the translation and of the shared picture.
+  assert.equal(jobManager.enqueued[0].request.lyric, EN_LYRICS);
+  assert.equal(new Set(jobManager.enqueued.map((job) => job.request.meta.cover)).size, 1);
+});
+
+test("한국어를 빼도 곡이 여럿이면 곡마다 나머지 트랙이 만들어진다", async () => {
+  const jobManager = stubJobManager();
+  const client = scriptedClient({ startAt: 1, translations: { en: { title: "4 AM", lyrics: EN_LYRICS } } });
+  const result = await queueSong({ ...QUEUE, direction: "창가", languages: ["en"], translations: [{ language: "en", title: "4 AM", lyrics: EN_LYRICS, style: STYLE.prompt }], count: 3 }, { client, jobManager });
+
+  assert.equal(result.songs.length, 3, "영어 트랙 3곡");
+  assert.ok(result.songs.every((song) => song.language === "en"));
+  assert.equal(jobManager.enqueued.some((job) => job.request.meta.language === "ko"), false);
+});
+
+test("아무 트랙도 고르지 않으면 한국어로 돌아가 아무것도 안 만드는 일은 없다", async () => {
+  const jobManager = stubJobManager();
+  const result = await queueSong({ ...QUEUE, languages: [] }, { client: scriptedClient(), jobManager });
+  assert.deepEqual(result.songs.map((song) => song.language), ["ko"]);
+});
+
+test("연주곡 모드는 한국어를 체크하지 않아도 연주곡 한 곡을 만든다", async () => {
+  const jobManager = stubJobManager();
+  const result = await queueSong({ ...QUEUE, mode: "instrumental", lyrics: "", languages: ["en"] }, { client: scriptedClient(), jobManager });
+  assert.equal(jobManager.enqueued.length, 1);
+  assert.equal(jobManager.enqueued[0].request.mode, "instrumental");
+  assert.equal(result.songs.length, 1);
+});
+
 test("네 개를 모두 고르고 10곡이면 트랙마다 다른 곡 10개짜리 작업이 4개 생긴다", async () => {
   const client = scriptedClient({
     startAt: 1,

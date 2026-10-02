@@ -322,8 +322,8 @@ function normalizeStyles(input) {
 // voice, a singer or singing anywhere. A "duet" in the style also drew a duet at a microphone in the
 // video art.
 const INSTRUMENTAL_STYLE_EXAMPLE =
-  "Style: minimal neo-classical ambient with solo felt piano, Felt piano arpeggios, low cello drone and bowed vibraphone create a spacious, rain-soaked melancholy, " +
-  "Tempo slow at 68 BPM, emphasizing stillness, hesitation and drifting rubato, Mood: intimate, wistful, like a quiet night by a window";
+  "Style: groove-driven neo-soul jazz fusion with a bright Rhodes electric piano lead, Syncopated ghost-note drums, round walking electric bass, congas, shaker and muted guitar chops create a warm, driving late-night energy, " +
+  "Tempo medium at 98 BPM with a tight swung feel and rhythmic breaks, emphasizing groove, call and response and dynamic builds, Mood: playful, confident, like a night drive through a lit-up city";
 
 const INSTRUMENTAL_STYLE_SYSTEM_PROMPT = `You are a music producer who writes SongYUE2 style prompts for instrumental pieces.
 Answer with one JSON object only, no commentary and no code fence.
@@ -331,9 +331,11 @@ Answer with one JSON object only, no commentary and no code fence.
 Rules:
 - Put exactly ${STYLE_COUNT} styles in "styles". They are alternatives for the same arrangement, so they must differ from each other in genre, tempo and instrumentation - never give the same genre twice.
 - Write "genre", "name" and "prompt" in English.
+- Every style needs a rhythmic identity: name a drum or percussion pattern or feel (for example a swung shuffle, bossa nova, funk backbeat, four on the floor, 6/8 lilt, syncopated breaks), a bass part that moves, and at least one rhythmic layer besides the lead instrument. Let the energy build and release across the piece instead of staying flat.
+- Do not fall back on slow solo piano, sparse pads or ambient drones. Across the ${STYLE_COUNT} alternatives use different tempo ranges: most of them between 85 and 130 BPM, and at most one slower than 75 BPM.
 - Aim for about ${TARGET_STYLE_PROMPT_CHARS} characters. Staying near that is what matters; a little over is fine, but do not run past ${MAX_STYLE_PROMPT_CHARS} characters.
 - Keep only these three comma separated clauses, keeping the labels exactly as "Style:", "Tempo" and "Mood:":
-  Style: <genre> with <lead instrument>, <instrumentation> create(s) a <atmosphere>, Tempo <tempo>, <what the tempo emphasises>, Mood: <mood, optionally compared to a scene or image>
+  Style: <genre> with <lead instrument>, <instrumentation including the rhythm section> create(s) a <atmosphere>, Tempo <tempo and rhythmic feel>, <what the tempo emphasises>, Mood: <mood, optionally compared to a scene or image>
 - Describe only instruments and sound. Never write the words vocal, vocals, voice, singer, singing, sung, choir, humming, lyrics, male, female or duet anywhere - not even to say they are absent.
 - Write "Tempo" as its own clause with no colon. One short clause per label, no extra clauses, no lists, no production notes, no second sentence, and do not repeat the genre.
 - Use this example as the reference for the structure and for the length:
@@ -430,7 +432,7 @@ export async function generateLyricsAndStyles({ direction, mode = "melody" }, cl
         LYRIC_SYSTEM_PROMPT,
         `Design an instrumental piece for the direction below. Never write any sung or vocal words.
 Direction: ${cleanDirection}
-JSON shape: {"title":"Korean title","instrumentalPrompt":"English prompt describing instrumentation, arrangement, mood and rhythm"}`
+JSON shape: {"title":"Korean title","instrumentalPrompt":"English prompt describing instrumentation, arrangement, mood and a clear rhythm (a groove, the drum and bass pattern, how the energy builds); never a sparse solo texture"}`
       )
     );
     title = String(response.title ?? "").trim();

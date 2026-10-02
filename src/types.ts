@@ -141,6 +141,24 @@ export interface InstrumentalLora {
   strength: number;
 }
 
+/** What the top bar shows about the two servers and the LLM that is answering. */
+export interface HealthStatus {
+  songyue: boolean;
+  llm: boolean;
+  /** The provider id that answered last (or would answer first): claude-cli, codex-cli, opencode-cli, ollama... */
+  llmProvider?: string;
+}
+
+/** The PC's load as SongYUE2 reports it (GPU through nvidia-smi); every part can be missing. */
+export interface SystemStats {
+  gpu: { name: string; utilization: number | null; vramUsedMb: number | null; vramTotalMb: number } | null;
+  cpuPercent: number | null;
+  ramUsedMb: number;
+  ramTotalMb: number;
+  /** What is using the GPU: SongYUE2 making a song, ComfyUI making a picture. */
+  activity?: { music: boolean; image: boolean; detail?: string };
+}
+
 export interface AppSettings {
   songyueApiUrl: string;
   llmProvider: LlmProviderId;

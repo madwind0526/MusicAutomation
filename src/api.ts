@@ -9,8 +9,7 @@ import type {
   QueuedSong,
   QueueSongRequest,
   SongLanguage,
-  StyleOption,
-} from "./types";
+  StyleOption, HealthStatus, SystemStats } from "./types";
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`/api${path}`, {
@@ -33,7 +32,8 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
-  health: () => request<{ songyue: boolean; llm: boolean }>("/health"),
+  health: () => request<HealthStatus>("/health"),
+  getSystemStats: () => request<SystemStats | { unavailable: true }>("/system/stats"),
   getAdapters: () => request<{ adapters: { name: string; displayName: string; stage: string }[]; unavailable?: boolean }>("/songyue/adapters"),
   generateLyrics: (direction: string, mode: string) =>
     request<{ lyrics: string; title: string; styles: StyleOption[] }>("/lyrics/generate", {

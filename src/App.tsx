@@ -8,7 +8,7 @@ import { LibraryPage } from "./pages/LibraryPage";
 import { QueuePage } from "./pages/QueuePage";
 import { SettingsPage } from "./pages/SettingsPage";
 import { api } from "./api";
-import type { AppSettings, GenerationJob, LibrarySong, PageId, SongLanguage } from "./types";
+import type { AppSettings, GenerationJob, HealthStatus, LibrarySong, PageId, SongLanguage, SystemStats } from "./types";
 
 const defaultSettings: AppSettings = {
   songyueApiUrl: "http://127.0.0.1:4311",
@@ -38,7 +38,8 @@ export default function App() {
   const [page, setPage] = useState<PageId>("create");
   const [jobs, setJobs] = useState<GenerationJob[]>([]);
   const [settings, setSettings] = useState<AppSettings>(defaultSettings);
-  const [health, setHealth] = useState({ songyue: false, llm: false });
+  const [health, setHealth] = useState<HealthStatus>({ songyue: false, llm: false });
+  const [stats, setStats] = useState<SystemStats | null>(null);
   const [notice, setNotice] = useState("");
   const [focusStem, setFocusStem] = useState("");
   // The footer player belongs to the app, not to the library page, so a song keeps playing while the page changes.
@@ -75,6 +76,24 @@ export default function App() {
     };
     void check();
     const timer = window.setInterval(check, HEALTH_POLL_INTERVAL_MS);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, []);
+
+  // The load of the PC is read from SongYUE2 every 2 seconds, but only while this tab is visible: it makes
+  // an nvidia-smi call on the other side, and a hidden tab has nobody to show it to.
+  useEffect(() => {
+    let active = true;
+    const read = async () => {
+      if (document.visibilityState !== "visible") return;
+      const result = await api.getSystemStats().catch(() => null);
+      if (!active) return;
+      setStats(result && !("unavailable" in result) ? result : null);
+    };
+    void read();
+    const timer = window.setInterval(read, 2000);
     return () => {
       active = false;
       window.clearInterval(timer);
@@ -140,5 +159,5 @@ export default function App() {
     .filter((account) => account.connected && account.role)
     .map((account) => account.role as SongLanguage);
 
-  return <div className="app-shell"><Sidebar page={page} onPageChange={setPage} jobs={jobs} songyueOnline={health.songyue} /><main><Topbar title={titles[page]} health={health} />{page === "create" && <CreatePage settings={settings} onJobsCreated={addJobs} onOpenSettings={() => setPage("settings")} />}{page === "queue" && <QueuePage jobs={jobs} connectedRoles={connectedRoles} notice={notice} onCancel={cancelJob} onRetry={retryJob} onUpload={uploadJob} onDelete={deleteJob} onOpenFolder={openJobFolder} onPlay={playSong} />}{page === "library" && <LibraryPage focusStem={focusStem} onFocusHandled={() => setFocusStem("")} onJobsCreated={addJobs} jobs={jobs} settings={settings} playingSongId={playingSongId} playing={playing} onPlaySong={playInFooter} onSongFileChanged={() => setSongFileVersion((value) => value + 1)} />}{page === "settings" && <SettingsPage settings={settings} onChange={setSettings} />}{player && <PlayerBar request={player} audioRef={audioRef} version={songFileVersion} onIndexChange={changeFooterSong} onPlayingChange={setPlaying} onClose={() => { setPlayer(null); setPlaying(false); }} />}</main><FolderPickerHost /></div>;
+  return <div className="app-shell"><Sidebar page={page} onPageChange={setPage} jobs={jobs} songyueOnline={health.songyue} /><main><Topbar title={titles[page]} health={health} stats={stats} />{page === "create" && <CreatePage settings={settings} onJobsCreated={addJobs} onOpenSettings={() => setPage("settings")} />}{page === "queue" && <QueuePage jobs={jobs} connectedRoles={connectedRoles} notice={notice} onCancel={cancelJob} onRetry={retryJob} onUpload={uploadJob} onDelete={deleteJob} onOpenFolder={openJobFolder} onPlay={playSong} />}{page === "library" && <LibraryPage focusStem={focusStem} onFocusHandled={() => setFocusStem("")} onJobsCreated={addJobs} jobs={jobs} settings={settings} playingSongId={playingSongId} playing={playing} onPlaySong={playInFooter} onSongFileChanged={() => setSongFileVersion((value) => value + 1)} />}{page === "settings" && <SettingsPage settings={settings} onChange={setSettings} />}{player && <PlayerBar request={player} audioRef={audioRef} version={songFileVersion} onIndexChange={changeFooterSong} onPlayingChange={setPlaying} onClose={() => { setPlayer(null); setPlaying(false); }} />}</main><FolderPickerHost /></div>;
 }

@@ -172,7 +172,7 @@ export const LLM_FALLBACK_ORDER = ["claude-cli", "codex-cli", "opencode-cli", "o
  * The provider chosen in Settings is tried before the chain, so an explicit choice is never
  * bypassed; "none" means "just use the fallback chain".
  */
-export function createFallbackLlmClient(config, { onFallback } = {}) {
+export function createFallbackLlmClient(config, { onFallback, onUsed } = {}) {
   const chain = [];
   if (config?.provider && config.provider !== "none") chain.push(config);
   for (const provider of LLM_FALLBACK_ORDER) {
@@ -198,7 +198,7 @@ export function createFallbackLlmClient(config, { onFallback } = {}) {
     );
   }
 
-  return createChainClient(clients, onFallback);
+  return createChainClient(clients, onFallback, onUsed);
 }
 
 /**
@@ -206,7 +206,7 @@ export function createFallbackLlmClient(config, { onFallback } = {}) {
  * first success. Split out from createFallbackLlmClient so the ordering can be tested with stubs
  * instead of real CLI subprocesses.
  */
-export function createChainClient(entries, onFallback) {
+export function createChainClient(entries, onFallback, onUsed) {
   return {
     provider: entries[0].provider,
     providers: entries.map((entry) => entry.provider),
@@ -215,7 +215,9 @@ export function createChainClient(entries, onFallback) {
       for (const [index, entry] of entries.entries()) {
         if (index > 0) onFallback?.({ from: entries[index - 1].provider, to: entry.provider, failures });
         try {
-          return await entry.client.complete(systemPrompt, userPrompt);
+          const answer = await entry.client.complete(systemPrompt, userPrompt);
+          onUsed?.({ provider: entry.provider });
+          return answer;
         } catch (error) {
           failures.push(`${entry.provider}: ${toFailureText(error)}`);
         }
@@ -338,9 +340,14 @@ function normalizeStyles(input) {
 // style has no vocal clause at all (three clauses, not four) and is rejected if it names vocals, a
 // voice, a singer or singing anywhere. A "duet" in the style also drew a duet at a microphone in the
 // video art.
+// The user's own prompt: a plain line of tags is what gives a rich instrumental. The other two follow it.
 const INSTRUMENTAL_STYLE_EXAMPLE =
-  "Style: groove-driven neo-soul jazz fusion with a bright Rhodes electric piano lead, Syncopated ghost-note drums, round walking electric bass, congas, shaker and muted guitar chops create a warm, driving late-night energy, " +
-  "Tempo medium at 98 BPM with a tight swung feel and rhythmic breaks, emphasizing groove, call and response and dynamic builds, Mood: playful, confident, like a night drive through a lit-up city";
+  "Jazz ballad, slow unhurried tempo, cinematic warmth and intimate close recording, warm piano sound, upright bass, soft brushed drums, gentle acoustic guitar";
+
+export const INSTRUMENTAL_STYLE_EXTRA_EXAMPLES = Object.freeze([
+  "Bossa nova, relaxed swaying tempo, sunlit warmth and intimate close recording, nylon guitar, soft felt piano, round upright bass, light brushed percussion",
+  "Neo-soul instrumental, medium laid-back groove, late-night warmth and intimate close recording, warm Rhodes electric piano, groovy bass, subtle clean guitar, relaxed drums",
+]);
 
 const INSTRUMENTAL_STYLE_SYSTEM_PROMPT = `You are a music producer who writes SongYUE2 style prompts for instrumental pieces.
 Answer with one JSON object only, no commentary and no code fence.
@@ -348,15 +355,14 @@ Answer with one JSON object only, no commentary and no code fence.
 Rules:
 - Put exactly ${STYLE_COUNT} styles in "styles". They are alternatives for the same arrangement, so they must differ from each other in genre, tempo and instrumentation - never give the same genre twice.
 - Write "genre", "name" and "prompt" in English.
-- Every style needs a rhythmic identity: name a drum or percussion pattern or feel (for example a swung shuffle, bossa nova, funk backbeat, four on the floor, 6/8 lilt, syncopated breaks), a bass part that moves, and at least one rhythmic layer besides the lead instrument. Let the energy build and release across the piece instead of staying flat.
-- Do not fall back on slow solo piano, sparse pads or ambient drones. Across the ${STYLE_COUNT} alternatives use different tempo ranges: most of them between 85 and 130 BPM, and at most one slower than 75 BPM.
-- Aim for about ${TARGET_STYLE_PROMPT_CHARS} characters. Staying near that is what matters; a little over is fine, but do not run past ${MAX_STYLE_PROMPT_CHARS} characters.
-- Keep only these three comma separated clauses, keeping the labels exactly as "Style:", "Tempo" and "Mood:":
-  Style: <genre> with <lead instrument>, <instrumentation including the rhythm section> create(s) a <atmosphere>, Tempo <tempo and rhythmic feel>, <what the tempo emphasises>, Mood: <mood, optionally compared to a scene or image>
+- The prompt is ONE line of comma separated tags in this order: the genre, the pace in plain words (for example slow unhurried tempo, medium swaying tempo, lively tempo), the atmosphere together with the recording character (for example cinematic warmth and intimate close recording), and then four to six real instruments, each with a short sound word (warm piano sound, upright bass, soft brushed drums, gentle acoustic guitar).
+- Make the sound rich: a small band of real, warm instruments with a lead, chords or harmony, a bass part and a soft rhythm layer. Prefer acoustic and warm electric instruments to synth pads and electronic sounds. A slow pace is welcome when the instruments are full and warm.
+- No labels (no "Style:", "Tempo" or "Mood:"), no sentences and no second line.
+- There is no length target: add as many instruments and details of the sound as the arrangement needs, as long as it stays one line of comma separated tags.
 - Describe only instruments and sound. Never write the words vocal, vocals, voice, singer, singing, sung, choir, humming, lyrics, male, female or duet anywhere - not even to say they are absent.
-- Write "Tempo" as its own clause with no colon. One short clause per label, no extra clauses, no lists, no production notes, no second sentence, and do not repeat the genre.
-- Use this example as the reference for the structure and for the length:
-  ${INSTRUMENTAL_STYLE_EXAMPLE}`;
+- These prompts are the reference for the structure and the length; choose the genre and the instruments yourself:
+  ${INSTRUMENTAL_STYLE_EXAMPLE}
+  ${INSTRUMENTAL_STYLE_EXTRA_EXAMPLES.join("\n  ")}`;
 
 const INSTRUMENTAL_VOCAL_WORDS = /\b(?:vocals?|vocalists?|voices?|singers?|singing|sing|sung|choir|choral|humming|hum|lyrics?|male|female|duet|a cappella)\b/i;
 
@@ -425,7 +431,7 @@ function retryNote(best, lastError, attempt) {
     notices.push(
       `Your longest style prompt was ${measured} characters, over the ${MAX_STYLE_PROMPT_CHARS} limit. ` +
         `Rewrite all ${STYLE_COUNT} prompts under ${MAX_STYLE_PROMPT_CHARS} characters (about ${Math.round(MAX_STYLE_PROMPT_CHARS / 7.5)} words) ` +
-        "using only the labelled clauses, with no extra clauses."
+        "keeping exactly the format of the examples, with nothing extra."
     );
   }
   if (lastError) notices.push(`Your previous answer was rejected (${lastError.code}). Follow every rule again and answer.`);
@@ -449,7 +455,7 @@ export async function generateLyricsAndStyles({ direction, mode = "melody" }, cl
         LYRIC_SYSTEM_PROMPT,
         `Design an instrumental piece for the direction below. Never write any sung or vocal words.
 Direction: ${cleanDirection}
-JSON shape: {"title":"Korean title","instrumentalPrompt":"English prompt describing instrumentation, arrangement, mood and a clear rhythm (a groove, the drum and bass pattern, how the energy builds); never a sparse solo texture"}`
+JSON shape: {"title":"Korean title","instrumentalPrompt":"English prompt describing the genre, the pace, the atmosphere and a full palette of warm real instruments (lead, harmony, bass and a soft rhythm layer); never a sparse solo texture"}`
       )
     );
     title = String(response.title ?? "").trim();

@@ -31,6 +31,8 @@ const REFERENCE_STYLE =
   "Vocals are emotional, dynamic, with subtle vibrato and heartfelt delivery, Tempo slow to medium, emphasizing sincerity and groove, " +
   "Mood: nostalgic, reflective, like uncovering hidden truths with deep emotion";
 
+const INSTRUMENTAL_STYLE_EXAMPLE_FOR_TEST = "Jazz ballad, slow unhurried tempo, cinematic warmth and intimate close recording, warm piano sound, upright bass, soft brushed drums, gentle acoustic guitar";
+
 const STYLE_GENRES = ["Acoustic Folk", "Jazz Pop", "City Pop", "Lo-fi R&B", "Indie Rock"];
 
 /** A complete answer holding STYLE_COUNT alternatives, so the random draw has something to choose from. */
@@ -606,4 +608,38 @@ test("섹션 태그 안의 글자는 한글 검사에서 뺀다", async () => {
   const client = { complete: async () => JSON.stringify({ title: "Title", lyrics: "[Verse 1]\nhello there" }) };
   const result = await translateLyrics({ title: "제목", lyrics: "[Verse 1]\n안녕", language: "en" }, client);
   assert.equal(result.lyrics, "[Verse 1]\nhello there");
+});
+
+// ---------- which provider answered, and the instrumental style format ----------
+
+test("체인은 실제로 답한 제공자를 알려 준다", async () => {
+  const used = [];
+  const failing = { provider: "claude-cli", client: { complete: async () => { throw new Error("한도 초과"); } } };
+  const working = { provider: "codex-cli", client: { complete: async () => "답" } };
+  const client = createChainClient([failing, working], undefined, (info) => used.push(info.provider));
+
+  assert.equal(await client.complete("s", "u"), "답");
+  assert.deepEqual(used, ["codex-cli"], "실패한 제공자가 아니라 성공한 제공자");
+});
+
+test("연주곡 스타일은 라벨 없는 한 줄 태그이고 예시가 안내에 들어간다", async () => {
+  let system = "";
+  const client = {
+    complete: async (given) => {
+      if (/instrumental pieces/.test(given)) system = given;
+      return JSON.stringify({ styles: instrumentalSet("Jazz ballad, slow unhurried tempo, warm piano sound, upright bass, soft brushed drums, gentle acoustic guitar") });
+    },
+  };
+  await generateLyricsAndStyles({ direction: "비 오는 밤", mode: "instrumental" }, {
+    complete: async (given, user) => {
+      if (user.includes("Design an instrumental piece")) return JSON.stringify({ title: "비 오는 밤", instrumentalPrompt: "Warm jazz trio" });
+      return client.complete(given, user);
+    },
+  });
+
+  assert.ok(system.includes(INSTRUMENTAL_STYLE_EXAMPLE_FOR_TEST), "사용자의 예시가 기준으로 들어간다");
+  assert.match(system, /ONE line of comma separated tags/);
+  assert.match(system, /no labels \(no "Style:"/i);
+  assert.match(system, /A slow pace is welcome/);
+  assert.doesNotMatch(system, /85 and 130 BPM/, "이전의 템포 강제 규칙은 없다");
 });

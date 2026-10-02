@@ -108,6 +108,10 @@ async function readJsonBody(request) {
 // A whole lyric + style generation is one unit, so the fallback client owns the whole unit: if
 // Claude CLI fails mid-run the next provider restarts from the top, which is simpler and more
 // predictable than trying to resume a half-written song.
+// The provider that really answered last, for the top bar: with a fallback chain the one in Settings is not
+// always the one doing the work.
+let llmLastUsed = null;
+
 function llmClientFor(settings) {
   return createFallbackLlmClient({
     provider: settings.llm.provider,
@@ -116,6 +120,9 @@ function llmClientFor(settings) {
     apiKey: settings.llm.apiKey,
   }, {
     onFallback: ({ from, to }) => console.warn(`[llm] ${from} 실패, ${to} 로 전환합니다.`),
+    onUsed: ({ provider }) => {
+      llmLastUsed = { provider, at: Date.now() };
+    },
   });
 }
 
@@ -492,12 +499,46 @@ async function handleHealth(response) {
     songyue = false;
   }
   let llm = false;
+  let llmProvider = "";
   try {
-    llm = Boolean(llmClientFor(settings).providers.length);
+    const client = llmClientFor(settings);
+    llm = Boolean(client.providers.length);
+    llmProvider = llmLastUsed?.provider ?? client.provider;
   } catch {
     llm = false;
   }
-  sendJson(response, 200, { songyue, llm });
+  sendJson(response, 200, { songyue, llm, llmProvider });
+}
+
+// The load of this PC for the top bar. SongYUE2 already reads the GPU (nvidia-smi), CPU and RAM, so it is asked
+// instead of reading them a second time. Two more questions say what is using the GPU: SongYUE2 says whether it
+// is making a song, ComfyUI whether it is making a picture. Either can be unreachable without hiding the rest.
+async function handleSystemStats(response) {
+  const settings = await settingsService.load();
+  const songyueBase = new URL(settings.songYueApiUrl).origin;
+  const comfyBase = (process.env.COMFYUI_URL || "http://127.0.0.1:8190").replace(/\/$/, "");
+  const get = async (url) => {
+    const reply = await fetch(url, { signal: AbortSignal.timeout(3000) });
+    if (!reply.ok) throw new Error(String(reply.status));
+    return reply.json();
+  };
+  const [stats, status, queue] = await Promise.allSettled([
+    get(`${songyueBase}/api/system/stats`),
+    get(`${songyueBase}/api/generate/status`),
+    get(`${comfyBase}/queue`),
+  ]);
+  if (stats.status !== "fulfilled") {
+    sendJson(response, 200, { unavailable: true });
+    return;
+  }
+  sendJson(response, 200, {
+    ...stats.value,
+    activity: {
+      music: status.status === "fulfilled" && status.value?.active === true,
+      image: queue.status === "fulfilled" && Array.isArray(queue.value?.queue_running) && queue.value.queue_running.length > 0,
+      detail: status.status === "fulfilled" ? String(status.value?.detail ?? "") : "",
+    },
+  });
 }
 
 async function handleLyrics(request, response) {
@@ -765,6 +806,7 @@ const server = createServer(async (request, response) => {
   try {
     if (pathname === "/api/health") return await handleHealth(response);
     if (pathname === "/api/songyue/adapters" && method === "GET") return await handleAdapters(response);
+    if (pathname === "/api/system/stats" && method === "GET") return await handleSystemStats(response);
     if (pathname === "/api/library" && method === "GET") return await handleLibrary(response);
     const libraryAudio = /^\/api\/library\/audio\/(.+)$/.exec(pathname);
     if (libraryAudio && method === "GET") return await handleLibraryAudio(decodeURIComponent(libraryAudio[1]), response);

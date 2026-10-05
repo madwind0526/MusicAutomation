@@ -253,7 +253,7 @@ export function buildComfyPrompt(scene, style, artStyle) {
  * Makes one picture with the chosen ComfyUI model (`model` is a profile name or "auto") and returns
  * the image bytes, or null when ComfyUI is not running or the model files are not installed.
  */
-export async function generateComfyImage({ endpoint, prompt, seed, model = "auto", width = 1344, height = 768, timeoutMs = 300000, fetchImpl = globalThis.fetch, sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)) }) {
+export async function generateComfyImage({ endpoint, prompt, seed, model = "auto", width = 1280, height = 1280, timeoutMs = 300000, fetchImpl = globalThis.fetch, sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)) }) {
   const json = async (url, init) => {
     const response = await fetchImpl(url, init);
     if (!response.ok) throw new Error(`ComfyUI ${response.status}`);

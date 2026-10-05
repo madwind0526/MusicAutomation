@@ -1,5 +1,7 @@
 # Active Context
 
+- ComfyUI album-cover generation now uses a 1280 x 1280 default canvas; typecheck and all 243 tests pass.
+
 - 10월 5일 11:04 배치(곡 4개 × 4트랙)가 서버 재시작으로 중단돼 9작업을 다시 큐에 넣었다. 큐에 못 들어간 곡이 있을 수 있어 확인이 필요하다(todo.md 1번).
 - 스타일 프롬프트는 "raw·soulful·intimate 보컬 + 성긴 실제 악기 + BPM + 깊은 분위기", 길이 제한 없음(목표 550/방어선 1200), 금지 단어 없음. 주제 풀의 가벼운 문구가 곡을 가볍게 만들어 10개를 교체했다.
 - 연주곡은 항상 LoRA 하나(설정에 이름 목록, 만들기에서 선택·강도). 마디 구조는 SongYUE2 instrumental.lrc(Bridge·반복 Chorus). 새 태그형 프롬프트의 연주곡 2곡은 "좋다"는 평가라 더 조이지 않는다.

@@ -63,13 +63,14 @@ test("ComfyUI 모델은 설치된 파일을 보고 골라 자동 순서는 Krea2
 
 test("모델별 워크플로는 공식 템플릿의 스텝과 노드를 쓴다", () => {
   const models = { unet: "u", clip: "c", vae: "v" };
-  const krea = COMFY_PROFILES.krea2.build({ models, prompt: "p", seed: 1, width: 1344, height: 768 });
+  const krea = COMFY_PROFILES.krea2.build({ models, prompt: "p", seed: 1, width: 1280, height: 1280 });
   assert.equal(krea[7].inputs.steps, 8);
   assert.equal(krea[2].inputs.type, "krea2");
-  const flux = COMFY_PROFILES.flux2.build({ models, prompt: "p", seed: 1, width: 1344, height: 768 });
+  assert.deepEqual(krea[6].inputs, { width: 1280, height: 1280, batch_size: 1 });
+  const flux = COMFY_PROFILES.flux2.build({ models, prompt: "p", seed: 1, width: 1280, height: 1280 });
   assert.equal(flux[7].class_type, "Flux2Scheduler");
   assert.equal(flux[7].inputs.steps, 4);
-  const qwen = COMFY_PROFILES.qwen.build({ models, prompt: "p", seed: 1, width: 1344, height: 768 });
+  const qwen = COMFY_PROFILES.qwen.build({ models, prompt: "p", seed: 1, width: 1280, height: 1280 });
   assert.equal(qwen[2].inputs.type, "qwen_image");
 });
 

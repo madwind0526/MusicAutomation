@@ -30,7 +30,7 @@ Answer with one JSON object only, no commentary and no code fence.
 
 Rules:
 - "queries": 3 stock photo search queries in English, each 2 to 4 words, about concrete things a camera can photograph (place, weather, light, an object) that fit the imagery of the song.
-- "scene": one English sentence describing a painterly picture of the same imagery. Leave out signs, shop fronts with writing, posters, billboards, screens, books and any other object whose point is its writing, so the picture has no lettering. Choose nature, light, weather, rooms and silhouettes instead.
+- "scene": one English sentence describing a picture of the same imagery. Leave out signs, shop fronts with writing, posters, billboards, screens, books and any other object whose point is its writing, so the picture has no lettering. Choose nature, light, weather, rooms and silhouettes instead.
 - Never use the singer, the language of the song or the music genre as the subject. Different songs must get different pictures.
 - Write "queries" and "scene" in English only, never in Korean or Japanese.`;
 
@@ -234,14 +234,15 @@ export const COMFY_PROFILES = Object.freeze({
 // Newest and fastest first; the first one whose files are installed is used.
 export const COMFY_AUTO_ORDER = Object.freeze(["krea2", "flux2", "qwen", "zimage"]);
 
-export function buildComfyPrompt(scene, style) {
+export function buildComfyPrompt(scene, style, artStyle) {
   const styleWords = asciiOnly(style).replace(/\b(?:male|female)\b|\bvocals?\b|\bsingers?\b|\bduet\b/gi, " ").replace(/\s{2,}/g, " ").trim().slice(0, 160);
   return [
     // Whatever language the song is in, the picture must not carry Hangul or Japanese: the image models
     // draw them as garbled shapes. Krea2 runs without a negative prompt (cfg 1), and telling it to write
     // "English only" was not obeyed - signs still came out as Hangul-like glyphs - so the scene is kept
     // free of lettering first, and English is only the fallback for text that cannot be avoided.
-    "Album cover artwork, cinematic painterly illustration, rich atmosphere, balanced wide composition, with no title, caption or watermark text laid over the picture.",
+    // The look of the picture is the art style drawn for this song, so one channel's covers do not all share one look.
+    `Album cover artwork, ${String(artStyle ?? "").trim() || "cinematic painterly illustration"}, rich atmosphere, balanced wide composition, with no title, caption or watermark text laid over the picture.`,
     "The scene shows no visible lettering at all: no signs with writing, posters, labels, banners, screens or documents. If some text is unavoidable it must read in English only, using Latin letters, never Korean Hangul, Japanese or any other non-English characters.",
     scene ? `Scene: ${scene}` : "",
     styleWords ? `Mood of the music: ${styleWords}.` : "",

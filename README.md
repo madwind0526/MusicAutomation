@@ -51,7 +51,7 @@ stop.bat       :: 4312/5181 과 이 앱의 Electron/Node 프로세스만 종료�
 | `npm start` | 빌드된 `dist/` 를 서빙하며 API 서버만 실행 |
 | `npm run typecheck` | 타입 검사만 |
 | `npm run check` | 서버 파일 전부 `node --check` 문법 검사 |
-| `npm test` | `check` + 전체 테스트 (현재 235개) |
+| `npm test` | `check` + 전체 테스트 (현재 242개) |
 
 커밋 전에는 최소 `npm run typecheck`와 `npm test`를 돌립니다.
 
@@ -174,7 +174,7 @@ YOUTUBE_CLIENT_SECRET=GOCSPX-...
 
 번호는 날짜마다 1부터 시작하고 영상·가사·스타일·보관 폴더의 파일을 모두 세어 절대 겹치지 않게 합니다. 그날의 최고 번호는 `data/runtime/serial.json`에도 기억합니다.
 
-mp4는 SongYUE2에 wav로만 만든 뒤 이 앱이 표지를 입혀 ffmpeg로 합성합니다. 표지는 `COVER_SOURCES` 순서(기본 ComfyUI → Pixabay 무료 사진 → 생성 그래픽)로 만들고, ComfyUI는 Krea 2 Turbo를 우선 씁니다. 표지에 글자가 그려지지 않도록 장면 묘사는 영어 가사로 만들며 간판·글자류 소재는 걸러 냅니다.
+mp4는 SongYUE2에 wav로만 만든 뒤 이 앱이 표지를 입혀 ffmpeg로 합성합니다. 표지는 `COVER_SOURCES` 순서(기본 ComfyUI → Pixabay 무료 사진 → 생성 그래픽)로 만들고, ComfyUI는 Krea 2 Turbo를 우선 씁니다. 그림의 **화풍은 곡마다 다릅니다**: `data/art-styles.json`의 화풍 30개(수채화, 유화, 우키요에, 수묵화, 필름 사진, 클레이, 네온 등) 중 하나가 곡의 시드로 정해져 그림 프롬프트에 들어갑니다. 한 곡의 모든 트랙은 같은 그림이므로 같은 화풍이고, 보관함의 "앨범 사진 새로 만들기"는 새 시드라 화풍도 새로 뽑힙니다. 표지에 글자가 그려지지 않도록 장면 묘사는 영어 가사로 만들며 간판·글자류 소재는 걸러 냅니다.
 
 업로드가 성공하면 `settings.youtube.afterUpload`(keep/move/delete)에 따라 로컬 파일을 정리합니다. `move`는 영상과 가사·스타일 txt, 제목을 보관 폴더로 함께 옮기고, 보관함은 출력 폴더와 보관 폴더를 함께 보여 줍니다. 어떤 곡이 어느 영상으로 올라갔는지는 `data/runtime/uploads.json`에 남습니다(같은 곡을 두 번 올리지 않는 기준).
 
@@ -191,7 +191,8 @@ server/
     auto-song.mjs         랜덤 준비 + 곡마다 새로 쓰기 + 다국어 큐잉, 트랙 정의
     direction-pool.mjs    랜덤 주제 조합
     settings.mjs          settings.json / secrets.json 분리 저장, 연주곡 LoRA 목록
-    cover-art.mjs         앨범 표지 생성 (ComfyUI 모델 프로필)
+    cover-art.mjs         앨범 표지 생성 (ComfyUI 모델 프로필, 그림 프롬프트)
+    art-style.mjs         곡마다 화풍 하나 고르기
     song-video.mjs        곡마다 표지 하나 공유, 합성 연결
     video-compose.mjs     ffmpeg 합성
     youtube.mjs           업로드 (아동용 아님, 태그)
@@ -210,6 +211,7 @@ src/
   types.ts                트랙·설정·작업 타입
 data/
   direction-pool.json     랜덤 주제 문구
+  art-styles.json         앨범 그림의 화풍 30개
   instrumental-lyric.txt  연주곡 마디 구조 (SongYUE2 instrumental.lrc의 사본)
   runtime/                설정·시크릿·작업·업로드 이력 (gitignore)
 memory-bank/              프로젝트 기억 (STATE / active-context / CACHE / knowledge)

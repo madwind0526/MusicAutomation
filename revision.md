@@ -4,6 +4,8 @@
 
 ## 2026-10-05
 
+- **앨범 그림 화풍 30개** — `data/art-styles.json`의 화풍 30개 중 곡마다 하나를 뽑아 그림 프롬프트의 "cinematic painterly illustration"을 대신한다. 시드로 정해서 한 곡의 트랙은 같은 화풍이고, "앨범 사진 새로 만들기"는 화풍도 새로 뽑힌다. 플래너 프롬프트의 "painterly"도 중립으로 바꿨다. 같은 장면·시드로 8개 화풍을 만들어 그림이 확실히 달라지는 것을 확인했다.
+
 - **YouTube AI 사용 공개와 구독 알림 끄기** — 설정에 두 항목 추가(AI 공개 기본 켜짐 → `status.containsSyntheticMedia: true`, 구독 알림 기본 꺼짐 → `notifySubscribers=false`). 자동 업로드와 보관함 업로드 모두 적용. 두 필드는 YouTube API 문서로 확인했다.
 
 - **SongYUE2 응답을 시간제한 없이 기다림** (`ec86d79`) — 곡 하나가 5분을 넘으면 `fetch`가 응답 헤더 제한으로 끊고 "연결할 수 없습니다"로 실패하던 문제를 `server/songyue/long-fetch.mjs`(node:http)로 고쳤다. 그 사이 SongYUE2는 계속 렌더링해서 고아 wav가 남았다.

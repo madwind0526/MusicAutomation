@@ -13,6 +13,7 @@ import {
   makeGraphicImage,
   planCover,
 } from "./cover-art.mjs";
+import { pickArtStyle } from "./art-style.mjs";
 import { composeVideo } from "./video-compose.mjs";
 
 const DEFAULT_COMFY_URL = "http://127.0.0.1:8190";
@@ -35,7 +36,7 @@ export async function makeSongCover({ title, lyrics, style, instrumental, seed, 
       comfy: () =>
         generateComfyImage({
           endpoint: env.COMFYUI_URL || DEFAULT_COMFY_URL,
-          prompt: buildComfyPrompt(usedPlan.scene || "A quiet, atmospheric landscape at dusk", style),
+          prompt: buildComfyPrompt(usedPlan.scene || "A quiet, atmospheric landscape at dusk", style, pickArtStyle(seed)),
           seed,
           model: env.COVER_COMFY_MODEL || "auto",
           fetchImpl,

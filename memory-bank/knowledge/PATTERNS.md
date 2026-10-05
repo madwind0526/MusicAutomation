@@ -53,3 +53,6 @@ SongYUE2의 자동 표지는 프롬프트에 "음악 스타일 단어와 가수 
 
 ## 곡마다 새로 쓰기
 `queueSong`은 첫 곡을 폼 그대로 쓰고 둘째 곡부터 `generateLyricsAndStyles`로 새로 쓴다(스타일은 5후보 중 랜덤 1개). 랜덤으로 고른 주제(`randomDirection`)는 곡마다 `pickDirection`으로 새로 뽑는다. 한 곡이 실패해도 이미 큐에 넣은 곡은 남고 `skipped`에 곡 번호가 담긴다. 테스트용 가짜 LLM은 준비 단계를 거치지 않으면 `startAt: 1`로 첫 응답을 건너뛴다.
+
+## 앨범 화풍은 시드에서 결정한다
+`pickArtStyle(seed)`(server/services/art-style.mjs)는 `data/art-styles.json`의 화풍을 `seed % 개수`로 고른다. 그림은 `coverSeed(group, sequence)`로 곡 묶음마다 한 번 만들어 트랙들이 공유하므로, 별도 저장 없이도 한 곡의 트랙은 같은 화풍이고 곡마다 달라진다. 라이브러리의 "앨범 사진 새로 만들기"는 `Date.now()` 시드라 화풍도 새로 뽑힌다. 화풍 문구에 글자를 부르는 소재(poster, sign, text, typography ...)를 넣지 않는다(테스트가 막는다): 이미지 모델이 글자를 깨진 모양으로 그린다.

@@ -1,7 +1,7 @@
 # Project State
 
-- Wave: 4
+- Wave: 5
 - Cache Status: CLEAN
-- Status: Codex CLI 제공자와 Claude → Codex → OpenCode → Ollama fallback 추가. Codex 작사·영어/일본어 번역·SongYUE2 MP4 3곡 생성까지 실환경 검증 완료. 테스트 205개 통과, typecheck/build 정상.
-- Channels: 4/4 연결됨 (EndlessWhisper=ko, WindyDays=en, UnspokenWord=ja, UnspokenEchoes=inst). 실제 업로드 10건 기록됨.
+- Status: 곡마다 다른 가사·스타일(후보 5개 중 랜덤), 새 스타일 프롬프트(좋은 보컬 예시 기준)와 풀 문구 교체, 연주곡 LoRA 선택·태그형 스타일·Bridge 구조, 한국어 선택 가능, 중국어 트랙(기본 꺼짐), 보관함 하단 플레이어·카드 클릭 분리, 상단바 자원 모니터·LLM 제공자, 아동용 아님 업로드와 태그 수정. 테스트 226개 통과, typecheck/build 정상.
+- Channels: 4/5 연결됨 (EndlessWhisper=ko, WindyDays=en, UnspokenWord=ja, UnspokenEchoes=inst). 중국어 채널은 아직 없음. 이 앱이 올린 영상 38건이 uploads.json에 기록됨.
 - Git: `master`, remote `origin` = https://github.com/madwind0526/MusicAutomation

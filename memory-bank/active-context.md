@@ -1,12 +1,12 @@
 # Active Context
 
-- Codex CLI 제공자 추가 완료: Claude CLI → Codex CLI → OpenCode CLI → Ollama fallback. Codex로 한국어 가사·영어/일본어 번역 후 MP4 3곡(261002-7~9) 실제 생성, AI 다듬기+Mastering-1 적용·업로드 보류 확인.
-- 트랙 4종(한국어/영어/일본어/악기만) 구조, 트랙별 전용 YouTube 채널(role → accountForRole). 체크 안 한 트랙은 생성·업로드 안 함, 채널 미연결 트랙은 곡만 만듦.
-- 채널 4개 모두 연결 완료(EndlessWhisper=ko / WindyDays=en / UnspokenWord=ja / UnspokenEchoes=inst). 실제 업로드 10건이 `data/runtime/uploads.json`에 기록됨.
-- 랜덤 모드는 한 번만 눌러 주제 조합 → 가사·스타일 → 트랙별 생성 → 표지 → 업로드까지 진행. `runSubmit(form)` 스냅샷 경로를 쓰므로 React state 갱신 전에 제출된다.
-- YouTube OAuth는 `youtube.upload` + `youtube.readonly` 두 개만 요청. 테스트 상태 갱신 토큰은 7일 만료라 만료되면 설정에서 다시 "계정 추가".
-- 작업 큐는 data/runtime/jobs.json에 저장됨(job-store.mjs). 재시작 때 진행 중이던 작업은 "중단됨" 실패로 복원되고 다시 시도 가능.
-- 작업 카드 버튼 전부 동작: 재생(보관함에서 열기), 폴더 열기(서버가 탐색기 실행), YouTube 업로드(업로드 안 된 곡만 재업로드), 자세히(곡별 업로드 상태/링크), 목록에서 지우기, 취소, 다시 시도. 카드에 트랙 배지 표시.
-- 문서화 완료: README.md(설치/포트/명령/YouTube/구조), AGENTS.md(명령+구조), .env.example(스코프 설명 수정), knowledge 3종 갱신.
-- 테스트 205개 통과. typecheck / build 정상. 브라우저에서 Codex CLI 표시·명령 감지·설정 저장도 확인.
-- 다음 후보: `.env`의 YOUTUBE 값을 README에 예시로만 남기고 실제 값은 커밋 제외 확인(`.gitignore`에 `.env` 포함됨), 트랙별 실제 업로드 1건씩 재확인.
+- 10월 5일 11:04 배치(곡 4개 × 4트랙)가 서버 재시작으로 중단돼 9작업을 다시 큐에 넣었다. 큐에 못 들어간 곡이 있을 수 있어 확인이 필요하다(todo.md 1번).
+- 스타일 프롬프트는 "raw·soulful·intimate 보컬 + 성긴 실제 악기 + BPM + 깊은 분위기", 길이 제한 없음(목표 550/방어선 1200), 금지 단어 없음. 주제 풀의 가벼운 문구가 곡을 가볍게 만들어 10개를 교체했다.
+- 연주곡은 항상 LoRA 하나(설정에 이름 목록, 만들기에서 선택·강도). 마디 구조는 SongYUE2 instrumental.lrc(Bridge·반복 Chorus). 새 태그형 프롬프트의 연주곡 2곡은 "좋다"는 평가라 더 조이지 않는다.
+- 트랙 5종(ko, en, ja, zh, inst), 순서 고정. 한국어도 해제 가능(번역 원본으로는 계속 사용), 중국어는 기본 꺼짐이고 채널 미연결(곡만 만듦).
+- 곡 수 N = 서로 다른 N곡(곡마다 5후보 중 랜덤 스타일, 랜덤 주제는 곡마다 새로). 곡이 많으면 큐 등록이 오래 걸린다.
+- 하단 플레이어는 앱 단위 하나, 카드 사진은 바로 재생·정보 영역은 팝업. 상단바에 실제 LLM 제공자와 자원 모니터(GPU/VRAM/CPU/RAM, 음악/이미지 생성 구분).
+- YouTube는 아동용 아님으로 올리고 태그는 장르 키워드만. 이전 영상의 아동용 설정은 Studio에서 직접 바꿔야 한다. 채널별 일일 업로드 한도(한국어 약 9~10곡/24시간)가 있다.
+- 서버 코드를 고치기 전에는 진행 중 작업이 0개인지 먼저 확인한다(node --watch가 재시작해 작업을 끊음).
+- 문서: README, todo.md, progress.md, revision.md, memory-bank 갱신 완료.
+- 다음: 중국어 채널 연결과 실제 생성 확인, 새 프롬프트로 영어·일본어 트랙·여러 곡 품질 청취, 이미 올라간 영상 아동용 설정(Studio).

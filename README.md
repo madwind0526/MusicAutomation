@@ -1,7 +1,7 @@
 # MusicAutomation
 
 SongYUE2로 음악을 만들고, 표지를 입혀 mp4로 합성하고, 트랙별 YouTube 채널에 올리는 로컬 자동화 앱입니다.
-방향만 입력하면 가사·스타일 준비부터 생성, 표지 제작, 업로드, 파일 정리까지 한 번에 진행합니다.
+방향만 입력하면(또는 비워 두면) 가사·스타일 준비부터 생성, 표지 제작, 업로드, 파일 정리까지 한 번에 진행합니다.
 
 ## 포트
 
@@ -10,6 +10,7 @@ SongYUE2로 음악을 만들고, 표지를 입혀 mp4로 합성하고, 트랙별
 | 4311 | SongYUE2 API | **다른 프로젝트**. 이 앱은 HTTP로만 호출하며 절대 죽이지 않습니다 |
 | 4312 | MusicAutomation API | Vite 개발 서버가 `/api`를 여기로 프록시 |
 | 5181 | MusicAutomation UI | `http://127.0.0.1:5181` |
+| 8190 | ComfyUI | SongYUE2가 띄운 것을 앨범 표지 제작에 씁니다 |
 
 포트는 `C:\Claude\PORTS.md`에서 중앙 관리합니다. 변경 시 그 표를 먼저 고칩니다.
 
@@ -32,12 +33,14 @@ copy .env.example .env    # 값을 채워 넣습니다
 
 ```bat
 start.bat      :: 4312/5181 에 이미 떠 있는 프로세스를 정리하고 dev 서버를 띄웁니다
-stop.bat       :: 4312/5181 과 이 앱의 Electron/Node 프로세스만 종료합니다 (4311 은 untouched)
+stop.bat       :: 4312/5181 과 이 앱의 Electron/Node 프로세스만 종료합니다 (4311 은 건드리지 않음)
 ```
 
 실행 후 `http://127.0.0.1:5181` 을 엽니다.
 
-`dev:api`가 `node --watch`로 돌기 때문에 서버 코드를 저장하면 API가 재시작됩니다. 진행 중이던 작업은 "중단됨" 으로 복원되고 큐에서 다시 시도할 수 있습니다.
+> **주의:** `dev:api`가 `node --watch`로 돌기 때문에 `server/` 아래 코드를 저장하면 API가 재시작됩니다.
+> 진행 중이던 작업은 "중단됨"으로 복원되고 큐에서 다시 시도할 수 있지만, 생성 중에는 서버 코드를 고치지 마세요.
+> 문서·테스트·`src/` 파일은 재시작을 일으키지 않습니다.
 
 ## 명령
 
@@ -48,40 +51,59 @@ stop.bat       :: 4312/5181 과 이 앱의 Electron/Node 프로세스만 종료�
 | `npm start` | 빌드된 `dist/` 를 서빙하며 API 서버만 실행 |
 | `npm run typecheck` | 타입 검사만 |
 | `npm run check` | 서버 파일 전부 `node --check` 문법 검사 |
-| `npm test` | `check` + 전체 테스트 (현재 203개) |
+| `npm test` | `check` + 전체 테스트 (현재 226개) |
 
 커밋 전에는 최소 `npm run typecheck`와 `npm test`를 돌립니다.
 
 ## 화면
 
-- **만들기** — 방향 입력(또는 랜덤 모드), 트랙 선택(한국어/영어/일본어/연주곡), 가사·스타일 준비, 곡 수, LoRA, 후처리, 저장 폴더, YouTube 채널 선택
-- **큐** — 진행 중이거나 끝난 작업 목록. 재생, 폴더 열기, 업로드, 자세히, 취소, 다시 시도
-- **보관함** — 완성된 곡 목록. 표지 교체, 편집, 재생, YouTube 업로드, 보관 폴더로 이동
-- **설정** — LLM, 출력 폴더, 연주곡 LoRA, YouTube 채널 연결, 업로드 후 처리
+**상단바** — SongYUE2·LLM 상태등, 지금 답하고 있는 **LLM 제공자**, GPU 이름, **자원 모니터**(GPU / VRAM / CPU / RAM, 70% 넘으면 노랑·90% 넘으면 빨강), 지금 GPU를 쓰는 작업("음악 생성 중" / "이미지 생성 중" / "대기 중"). 자원 값은 SongYUE2의 `/api/system/stats`를 2초마다 읽습니다.
 
-### 랜덤 모드
+**하단 플레이어** — 앱 전체에 하나. 곡 사진·제목, 이전/재생·일시정지/다음, 시크바(현재·전체 시간), 볼륨, 닫기. 보관함에서 보이는 목록이 재생 순서이고 곡이 끝나면 다음 곡이 이어집니다. 페이지를 옮겨도 재생이 유지됩니다.
 
-만들기 화면의 랜덤 토글을 켜고 시작 버튼을 누르면 한 번에 끝까지 갑니다.
+- **만들기** — 방향 입력, `랜덤하게 만들기` 체크박스, 트랙 선택(한국어/영어/일본어/중국어/악기만), 만들 곡 수, 연주곡 LoRA와 강도, 보컬 곡 LoRA, 후처리, 출력 형식, 저장 폴더, `YouTube 자동 업로드` 체크박스. 아래 `N곡 생성 시작` 버튼 하나로 시작합니다.
+- **작업 현황** — 진행 중이거나 끝난 작업. 재생, 폴더 열기, 업로드, 자세히, 취소, 다시 시도
+- **음악 보관함** — 완성된 곡 카드. **사진을 누르면 팝업 없이 바로 재생**, **정보 영역을 누르면 팝업**(제목·가사·스타일 수정, 앨범 사진 새로 만들기, 노래 다시 만들기, 재생). 카드 버튼은 `YouTube 올리기`(그 곡의 트랙에 맞는 채널로 올린 뒤 설정대로 이동), 앨범 새로 만들기, 삭제. 올라간 곡은 `업로드됨` 링크, 보관 폴더로 옮겨진 곡은 `보관됨` 표시. 필터(트랙·형식·보관)와 새로고침이 있습니다.
+- **설정** — LLM, 저장 폴더, 연주곡 LoRA 목록, 트랙별 YouTube 채널 연결, 공개 상태, 업로드 후 처리
 
-1. 방향이 비어 있으면 `data/direction-pool.json`에서 주제 조합(LLM 호출 없음)
-2. 가사·스타일 준비
-3. 선택한 트랙 수만큼 곡 생성
-4. 표지 제작 후 mp4 합성
-5. 트랙별 채널로 업로드
+## 곡 만들기 흐름
 
-버튼은 하나지만 랜덤 모드일 때는 준비 단계가 화면에 계속 표시되고, 준비된 내용도 폼에 채워지므로 그대로 검토할 수 있습니다.
+1. **랜덤하게 만들기**(기본 켜짐): 방향이 비어 있으면 `data/direction-pool.json`에서 주제 조합(LLM 호출 없음). 켜져 있으면 시작 버튼이 가사·스타일·번역 준비부터 큐 등록까지 한 번에 합니다. 끄면 직접 가사·스타일을 만든 뒤 시작합니다.
+2. **스타일 후보 5개 → 랜덤 1개**: LLM에게 스타일을 5개 요청하고(서로 장르가 달라야 함) 그중 하나를 무작위로 고릅니다. SongYUE2에는 가사 + 고른 스타일 1개만 보냅니다. 후보 5개는 화면에 그대로 보입니다.
+3. **만들 곡 수 N = 서로 다른 N곡**: 첫 곡은 화면에 있는 내용을 그대로 쓰고, 둘째 곡부터 LLM이 가사와 스타일을 새로 씁니다(랜덤으로 고른 주제는 곡마다 새로 뽑고, 직접 입력한 방향은 모든 곡에 같이 씁니다). 각 곡은 한 번만 렌더링합니다. 곡이 많을수록 LLM 시간이 길어집니다(곡당 몇 분).
+4. 트랙마다 SongYUE2로 생성 → 표지 제작 → mp4 합성 → (업로드 체크 시) 트랙별 채널로 업로드 → 로컬 파일 정리.
+
+`업로드하지 않고 만들기만` 하려면 `YouTube 자동 업로드`를 끄세요. 만든 곡은 보관함의 `YouTube 올리기` 버튼으로 나중에 올립니다.
 
 ## 트랙과 YouTube 채널
 
-트랙은 4종입니다: `ko` 한국어 / `en` 영어 / `ja` 일본어 / `inst` 연주곡.
+트랙은 5종입니다: `ko` 한국어 / `en` 영어 / `ja` 일본어 / `zh` 중국어 / `inst` 악기만. 순서는 이 순서로 고정입니다.
 
-채널은 **트랙마다 고정**으로 붙습니다(`settings.youtube.accounts[].role`). 라운드로빈이 아닙니다.
+- 한국어도 다른 트랙처럼 체크를 해제할 수 있습니다(마지막 하나는 해제할 수 없음). 해제해도 한국어 가사는 영어·일본어·중국어 번역의 원본으로 쓰입니다.
+- **중국어는 기본으로 꺼져 있습니다**(표준 중국어, 간체로 번역). 중국어 채널이 연결되기 전에는 곡만 만들고 업로드는 건너뜁니다.
+- 채널은 **트랙마다 고정**으로 붙습니다(`settings.youtube.accounts[].role`). 라운드로빈이 아닙니다. 같은 트랙에 새 채널을 연결하면 이전 채널이 대체됩니다.
+- 체크를 해제한 트랙은 생성과 업로드 모두 하지 않고, 채널이 연결되지 않은 트랙은 곡만 만듭니다.
+- 한 곡의 모든 트랙은 앨범 표지 하나를 공유합니다(영어 가사로 장면을 만듭니다).
 
-- 체크를 해제한 트랙은 생성과 업로드 모두 하지 않습니다
-- 채널이 아직 연결되지 않은 트랙은 곡만 만들고 업로드는 건너뜁니다
-- 같은 트랙에 새 채널을 연결하면 이전 채널이 대체됩니다
+## 스타일 프롬프트
 
-한 배치의 네 트랙은 앨범 표지 하나를 공유합니다.
+스타일은 SongYUE2가 글자 그대로 읽는 영어 문장입니다. 사용자가 보컬이 좋다고 한 프롬프트들을 기준 예시로 LLM에게 보여 줍니다(`server/services/llm.mjs`).
+
+- 구조: `Style: <장르> with <따뜻하고 표현력 있는 보컬>, <악기>가 편곡을 이끈다, Vocals are <감정적인 보컬 묘사>, Tempo <템포·BPM>, emphasizing ..., Mood: <분위기>`
+- 보컬은 **raw·soulful·intimate한 사람 목소리**, 편곡은 **성긴 실제 악기**, 분위기는 **깊이 있게** 쓰도록 안내합니다. 금지 단어는 없습니다(좋은 프롬프트에도 breathy, whispered가 들어 있음).
+- 길이 제한은 사실상 없습니다(목표 550자, 방어선 1200자. SongYUE2는 4000자까지 받음).
+- **랜덤 주제 풀**(`data/direction-pool.json`)의 보컬·분위기 문구가 스타일로 그대로 옮겨지므로, "가벼운·투명한·소년 같은" 같은 문구는 곡을 가볍게 만듭니다. 풀을 고칠 때 주의하세요.
+- 영어·일본어·중국어 트랙은 같은 스타일에서 `Korean`만 지웁니다.
+- 연주곡 스타일은 보컬 단어가 없어야 하며(들어 있는 후보는 버림), 따뜻한 실제 악기 편성의 태그형 예시(`Jazz ballad, slow unhurried tempo, ... warm piano sound, upright bass, soft brushed drums, gentle acoustic guitar`)를 기준으로 합니다.
+
+## 연주곡(악기만)
+
+- 연주곡 요청에는 **LoRA 하나가 항상** 붙습니다. 설정 화면에 SongYUE2에 설치된 LoRA 이름 목록(처음에는 `instrumental-cot-full-loras-ar_lora_inst_v3abc`, `instrumental`)을 등록하고, 만들기 화면에서 그중 하나와 **강도(0~2, 기본 1)** 를 고릅니다. 마지막에 쓴 값은 브라우저가 기억합니다. 보관함에서 연주곡을 다시 만들 때는 목록의 첫 번째가 강도 1로 쓰입니다.
+- 마디 구조는 SongYUE2의 `instrumental.lrc`가 정합니다(이 프로젝트의 `data/instrumental-lyric.txt`는 같은 내용의 사본). 현재 `Intro → Verse 1 → Chorus → Verse 2 → Chorus → Bridge → Chorus → Outro`입니다.
+
+## SongYUE2 엔진
+
+요청에 `modelId`를 넣지 않으므로 SongYUE2의 기본값인 **YuE2 3B Q8_0(GGUF)** 이 쓰이고, SongYUE2 화면에서 고른 모델은 읽지 않습니다. LoRA가 없으면 audio.cpp, LoRA가 붙으면(연주곡) yue-server 엔진이 같은 Q8_0 모델 위에 어댑터를 얹어 돌립니다. steps는 8, cot는 `full`, 시드는 매번 랜덤입니다.
 
 ## LLM 설정
 
@@ -95,7 +117,7 @@ stop.bat       :: 4312/5181 과 이 앱의 Electron/Node 프로세스만 종료�
 | `ollama` | `LLM_ENDPOINT`와 `LLM_MODEL` 필수 |
 | `anthropic` / `openai` / `gemini` | `LLM_API_KEY` 또는 `LLM_API_KEY_ENV` |
 
-`claude-cli` → `codex-cli` → `opencode-cli` → `ollama` 순서로 실패하면 다음 제공자로 넘어갑니다. 설정에서 고른 제공자가 체인 맨 앞에 오며, endpoint나 model이 비어 있으면 체인에서 자동으로 빠집니다. Codex CLI는 프로젝트 파일과 분리된 임시 폴더에서 읽기 전용·ephemeral 모드로 실행됩니다.
+`claude-cli` → `codex-cli` → `opencode-cli` → `ollama` 순서로 실패하면 다음 제공자로 넘어갑니다. 설정에서 고른 제공자가 체인 맨 앞에 오며, endpoint나 model이 비어 있으면 체인에서 자동으로 빠집니다. 상단바에는 **실제로 답한** 제공자가 표시됩니다. Codex CLI는 프로젝트 파일과 분리된 임시 폴더에서 읽기 전용·ephemeral 모드로 실행되며, ChatGPT 계정 사용량 한도에 걸리면 다음 제공자로 넘어갑니다.
 
 ## YouTube 설정
 
@@ -114,13 +136,11 @@ YOUTUBE_CLIENT_SECRET=GOCSPX-...
 4. **사용자 인증 정보 → 사용자 인증 정보 만들기 → 데스크톱 앱**
 5. 생성된 클라이언트 ID/시크릿을 `.env`에 넣고 서버를 다시 시작
 
-이후 설정 화면 → YouTube 자동 업로드 → **계정 추가** → Google 로그인 → 승인 순으로 채널을 연결합니다.
+이후 설정 화면 → YouTube 업로드 → 트랙 줄의 **연결** → Google 로그인 → 승인 순으로 채널을 연결합니다.
 
 ### 여러 채널
 
-브랜드 계정 채널을 씁니다. 개인 채널은 계정당 1개라 여러 개를 만들 수 없습니다.
-
-Google 로그인 화면에서 **업로드할 채널을 먼저 선택한 뒤** 승인해야 합니다. 선택한 채널이 토큰에 묶이므로, 채널마다 "계정 추가"를 한 번씩 눌러 각각 연결합니다.
+브랜드 계정 채널을 씁니다. 개인 채널은 계정당 1개라 여러 개를 만들 수 없습니다. Google 로그인 화면에서 **업로드할 채널을 먼저 선택한 뒤** 승인해야 합니다. 선택한 채널이 토큰에 묶이므로, 트랙마다 한 번씩 연결합니다.
 
 ### 요청하는 권한
 
@@ -131,62 +151,76 @@ Google 로그인 화면에서 **업로드할 채널을 먼저 선택한 뒤** �
 | `youtube.upload` | 업로드 자체 |
 | `youtube.readonly` | 채널 이름/ID 조회 (`mine=true`는 이게 없으면 403을 뱉습니다) |
 
-구독 목록·분석·댓글 등에는 접근하지 않습니다.
+구독 목록·분석·댓글 등에는 접근하지 않습니다. 업로드 권한만 있어서 **이미 올라간 영상의 설정은 앱에서 바꿀 수 없습니다**(YouTube Studio에서 직접 바꿉니다).
+
+### 업로드되는 내용
+
+- 제목은 곡 제목, 설명은 제목 + 가사(연주곡은 제목 + 안내 문구), 공개 상태는 설정값입니다.
+- **아동용이 아님**(`selfDeclaredMadeForKids: false`)으로 올립니다. 이 값을 넣기 전에 올라간 영상은 채널 기본값을 따릅니다.
+- 태그는 스타일 문장 전체가 아니라 **장르 키워드 하나 + `melody`/`instrumental`** 입니다(YouTube 태그는 전체 500자를 넘으면 `invalid video keywords`로 거절됩니다).
+- mp4만 올립니다. mp3·wav는 만들기만 하고 올리지 않습니다.
 
 ### 알아둘 것
 
-- 테스트 상태의 갱신 토큰은 **7일 후 만료**됩니다. 만료되면 다시 "계정 추가"로 승인합니다
-- 할당량은 프로젝트 단위입니다(기본 하루 10,000 units, 업로드 1건 약 1,600)
+- 테스트 상태의 갱신 토큰은 **7일 후 만료**됩니다. 업로드가 `invalid_grant`로 실패하면 설정에서 채널을 다시 연결합니다
+- **API 할당량**은 프로젝트 단위입니다. 업로드 1건의 비용이 문서마다 1,600 units(하루 약 6건) 또는 100(2025-12 이후 별도 하루 100건 버킷)으로 갈립니다. 실제 한도는 Cloud Console의 YouTube Data API v3 → 할당량에서 확인합니다
+- **채널별 일일 업로드 한도**는 별개입니다. 한국어 채널에서 24시간에 약 9~10곡을 올린 뒤 `uploadLimitExceeded`("올릴 수 있는 동영상 수 초과")가 났습니다. 한도는 롤링으로 풀리고, 휴대폰 인증 여부에 따라 다르다고 알려져 있습니다. 앱은 한 채널이 한도에 걸려도 다른 채널은 따로 진행합니다
 - `.env`와 `data/runtime/`은 git에 커밋되지 않습니다
 
 ## 출력
 
-곡은 `{MUSIC_OUTPUT_ROOT}\YYMMDD-{번호}.{mp4|wav|mp3}`로 저장되고, 같은 이름의 `-lyric.txt`, `-style.txt`가 나란히 둡니다. 제목은 `output/.songs.json` 색인에 모입니다.
+곡은 `{MUSIC_OUTPUT_ROOT}\YYMMDD-{번호}.{mp4|wav|mp3}`로 저장되고, 같은 이름의 `-lyric.txt`, `-style.txt`가 나란히 놓입니다. 제목은 `output/.songs.json` 색인에 모입니다.
 
 번호는 날짜마다 1부터 시작하고 영상·가사·스타일·보관 폴더의 파일을 모두 세어 절대 겹치지 않게 합니다. 그날의 최고 번호는 `data/runtime/serial.json`에도 기억합니다.
 
-mp4는 SongYUE2에 wav로만 만든 뒤 MusicAutomation이 표지를 입혀 ffmpeg로 합성합니다. 표지는 `COVER_SOURCES` 순서(기본 ComfyUI → Pixabay 무료 사진 → 생성 그래픽)로 만듭니다.
+mp4는 SongYUE2에 wav로만 만든 뒤 이 앱이 표지를 입혀 ffmpeg로 합성합니다. 표지는 `COVER_SOURCES` 순서(기본 ComfyUI → Pixabay 무료 사진 → 생성 그래픽)로 만들고, ComfyUI는 Krea 2 Turbo를 우선 씁니다. 표지에 글자가 그려지지 않도록 장면 묘사는 영어 가사로 만들며 간판·글자류 소재는 걸러 냅니다.
 
-업로드가 성공하면 `settings.youtube.afterUpload`(keep/move/delete)에 따라 로컬 파일을 정리합니다. 가사·스타일 txt는 항상 남습니다.
+업로드가 성공하면 `settings.youtube.afterUpload`(keep/move/delete)에 따라 로컬 파일을 정리합니다. `move`는 영상과 가사·스타일 txt, 제목을 보관 폴더로 함께 옮기고, 보관함은 출력 폴더와 보관 폴더를 함께 보여 줍니다. 어떤 곡이 어느 영상으로 올라갔는지는 `data/runtime/uploads.json`에 남습니다(같은 곡을 두 번 올리지 않는 기준).
 
 ## 프로젝트 구조
 
 ```
 server/
-  index.mjs               HTTP 라우팅, YouTube 업로드, 보관함 API
+  index.mjs               HTTP 라우팅, YouTube 업로드, 보관함·자원 상태 API
   env.mjs                 .env 로딩
-  songyue/                SongYUE2 연동 (클라이언트, 작업 관리, 출력 경로, 사이드카)
+  songyue/                SongYUE2 연동 (클라이언트, 작업 관리, 요청 정규화·LoRA, 출력 경로, 사이드카)
   services/
-    llm.mjs               제공자 fallback 체인, 가사/스타일/번역
-    auto-song.mjs         랜덤 준비 + 다국어 큐잉, 트랙 정의
-    settings.mjs          settings.json / secrets.json 분리 저장
-    job-*                 (songyue/job-manager.mjs 참고)
-    cover-art.mjs         앨범 표지 생성
-    song-video.mjs        트랙 묶음의 표지 공유
+    llm.mjs               제공자 fallback 체인, 가사/스타일(5후보)/번역(en·ja·zh) 프롬프트
+    llm-cli.mjs           claude / codex / opencode CLI 호출
+    auto-song.mjs         랜덤 준비 + 곡마다 새로 쓰기 + 다국어 큐잉, 트랙 정의
+    direction-pool.mjs    랜덤 주제 조합
+    settings.mjs          settings.json / secrets.json 분리 저장, 연주곡 LoRA 목록
+    cover-art.mjs         앨범 표지 생성 (ComfyUI 모델 프로필)
+    song-video.mjs        곡마다 표지 하나 공유, 합성 연결
     video-compose.mjs     ffmpeg 합성
-    youtube.mjs           업로드
+    youtube.mjs           업로드 (아동용 아님, 태그)
     youtube-oauth.mjs     OAuth 인가/토큰/채널 조회
     library.mjs           보관함 목록
-    library-upload.mjs    보관함 수동 업로드
+    library-edit.mjs      제목·가사·스타일 수정
+    library-upload.mjs    보관함 수동 업로드 (트랙 → 채널, 이동)
     upload-registry.mjs   업로드 이력
+    regenerate.mjs        노래 다시 만들기, 가사로 트랙 판별
     after-upload.mjs      업로드 후 파일 정리
     browse.mjs            서버사이드 폴더 탐색
-    direction-pool.mjs    랜덤 주제 조합
 src/
   pages/                  CreatePage, QueuePage, LibraryPage, SettingsPage
-  components/             JobList, FolderPicker*, Sidebar, Toggle, StatusBadge
+  components/             Topbar, PlayerBar, JobList, FolderPicker*, Sidebar, Toggle, StatusBadge
   api.ts                  서버 호출
   types.ts                트랙·설정·작업 타입
 data/
   direction-pool.json     랜덤 주제 문구
-  instrumental-lyric.txt  연주곡 가사
+  instrumental-lyric.txt  연주곡 마디 구조 (SongYUE2 instrumental.lrc의 사본)
   runtime/                설정·시크릿·작업·업로드 이력 (gitignore)
 memory-bank/              프로젝트 기억 (STATE / active-context / CACHE / knowledge)
+todo.md                   남은 일 · 판단이 필요한 것
+progress.md               진행 상황과 검증되지 않은 부분
+revision.md               커밋 단위 변경 이력
 ```
 
 ## 참고
 
 - `AGENTS.md` — 에이전트용 작업 규칙과 명령
+- `todo.md` / `progress.md` / `revision.md` — 남은 일, 현재 상태, 변경 이력
 - `memory-bank/knowledge/` — 축적된 패턴·규칙·트러블슈팅
 - SongYUE2 API 규격은 `C:\Claude\SongYUE2\README.md`가 기준
 - 시각/디자인 레퍼런스는 `C:\Claude\AI-MusicProbe`

@@ -41,3 +41,15 @@ SongYUE2의 자동 표지는 프롬프트에 "음악 스타일 단어와 가수 
 
 ## OAuth 토큰은 Google에서 고른 채널에 묶인다
 브랜드 계체를 다루려면 `channels.list`의 `mine=true`로 채널을 열거하려는 시도가误区다. 이 파라미터는 인증 신원의 기본 채널 하나만 주며 브랜드 계체는 포함하지 않는다(공식에 `brandAccount` 옵션이 없다). 채널별 토큰을 얻으려면 Google 계정 선택 화면에서 그 채널로 전환한 뒤 승인해야 하고, 앱은 채널마다 "계정 추가"를 한 번씩 받아 저장하면 된다. 같은 방식으로 여러 채널을 다룰 앱이라면 OAuth 흐름을 설계할 때 이 전제를 먼저 확인할 것.
+
+## 하단 플레이어는 앱 단위로 하나
+`src/components/PlayerBar.tsx` — `<audio>`를 App에 하나만 두고(`audioRef`), 보관함은 `onPlaySong(song, queue)`로 요청만 한다. 큐는 보관함에서 보이는(필터된) 목록이다. 같은 곡을 다시 누르면 재생/일시정지, 다른 곡이면 `token`을 올려 자동 재생한다. 이벤트는 effect의 addEventListener가 아니라 `<audio>`의 props로 단다(로컬 서버는 너무 빨라서 effect 전에 메타데이터가 로드될 수 있다). 팝업은 자체 플레이어 없이 이 플레이어를 제어하는 버튼만 둔다(두 소리가 겹치지 않게).
+
+## 자원 모니터는 SongYUE2를 중계한다
+`GET /api/system/stats` — SongYUE2의 `/api/system/stats`(GPU nvidia-smi, CPU, RAM)와 `/api/generate/status`(음악 생성 중), ComfyUI의 `/queue`(이미지 생성 중)를 `Promise.allSettled`로 합친다. 하나가 응답하지 않아도 나머지는 보여 준다. 브라우저는 탭이 보일 때만 2초마다 읽는다. `/api/health`의 `llmProvider`는 체인이 마지막으로 성공한 제공자(`onUsed`)다.
+
+## 트랙 목록은 한 곳에서 정의하고 순서를 고정한다
+`SONG_LANGUAGES`(server/services/auto-song.mjs, src/types.ts), `ACCOUNT_ROLES`(settings.mjs), `TRACK_LABELS`, 번역 언어(`TRANSLATION_LANGUAGES`), `detectTrack`(가사로 트랙 판별: 가나→ja, 한글→ko, 한자만→zh, 그 외 en)을 함께 고친다. 트랙을 추가할 때는 기본 선택 여부(중국어는 채널이 없어 꺼짐)와 채널 칸, 보관함 필터를 같이 본다.
+
+## 곡마다 새로 쓰기
+`queueSong`은 첫 곡을 폼 그대로 쓰고 둘째 곡부터 `generateLyricsAndStyles`로 새로 쓴다(스타일은 5후보 중 랜덤 1개). 랜덤으로 고른 주제(`randomDirection`)는 곡마다 `pickDirection`으로 새로 뽑는다. 한 곡이 실패해도 이미 큐에 넣은 곡은 남고 `skipped`에 곡 번호가 담긴다. 테스트용 가짜 LLM은 준비 단계를 거치지 않으면 `startAt: 1`로 첫 응답을 건너뛴다.

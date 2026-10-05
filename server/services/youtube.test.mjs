@@ -47,3 +47,35 @@ test("기본 채널이 없으면 채널 선택을 안내하는 오류를 낸다"
   const fetchImpl = async () => ({ ok: true, json: async () => ({ items: [] }) });
   await assert.rejects(() => fetchChannelProfile("token", fetchImpl), /채널을 먼저 선택/);
 });
+
+test("업로드는 항상 아동용이 아님으로 신고한다", async () => {
+  const { mkdtemp, writeFile } = await import("node:fs/promises");
+  const os = await import("node:os");
+  const path = await import("node:path");
+  const { YouTubeUploader } = await import("./youtube.mjs");
+
+  const dir = await mkdtemp(path.join(os.tmpdir(), "yt-kids-"));
+  const file = path.join(dir, "song.mp4");
+  await writeFile(file, Buffer.from("video"));
+
+  let sent = null;
+  const fetchImpl = async (url, init) => {
+    if (String(url).includes("oauth2")) return { ok: true, json: async () => ({ access_token: "token" }) };
+    if (init?.method === "POST") {
+      sent = JSON.parse(init.body);
+      return { ok: true, headers: { get: () => "https://upload.example/session" } };
+    }
+    return { ok: true, json: async () => ({ id: "video-1" }) };
+  };
+  const uploader = new YouTubeUploader({ fetchImpl });
+  const video = await uploader.uploadFile({
+    account: { id: "a", label: "A", clientId: "c", clientSecret: "s", refreshToken: "r" },
+    filePath: file,
+    title: "곡",
+    privacyStatus: "public",
+  });
+
+  assert.equal(video.id, "video-1");
+  assert.equal(sent.status.selfDeclaredMadeForKids, false);
+  assert.equal(sent.status.privacyStatus, "public");
+});

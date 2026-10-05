@@ -6,6 +6,32 @@ import { isYouTubeVideoFile } from "./youtube.mjs";
 
 export const TRACK_LABELS = Object.freeze({ ko: "한국어", en: "영어", ja: "일본어", inst: "악기만" });
 
+// YouTube refuses a video whose tags run past 500 characters in all (and a tag is meant to be short). A style
+// prompt is a whole paragraph, so only its genre - the words before the first comma or " with " - becomes a tag.
+const TAG_MAX_CHARS = 30;
+const TAGS_MAX_TOTAL = 400;
+
+function cut(text, max) {
+  const value = String(text).replace(/[<>]/g, "").replace(/\s+/g, " ").trim();
+  if (value.length <= max) return value;
+  const head = value.slice(0, max);
+  const space = head.lastIndexOf(" ");
+  return (space > max * 0.5 ? head.slice(0, space) : head).trim();
+}
+
+export function styleTags(style, instrumental) {
+  const first = String(style ?? "").replace(/^\s*Style\s*:\s*/i, "").split(",")[0].split(/\s+with\s+/i)[0];
+  const tags = [];
+  let total = 0;
+  for (const tag of [cut(first, TAG_MAX_CHARS), instrumental ? "instrumental" : "melody"]) {
+    if (!tag || tags.some((item) => item.toLowerCase() === tag.toLowerCase())) continue;
+    if (total + tag.length > TAGS_MAX_TOTAL) break;
+    tags.push(tag);
+    total += tag.length + 1;
+  }
+  return tags;
+}
+
 /** What is shown on YouTube for a song: its title, its lyric as the description (none for an instrumental) and tags. */
 export function youtubeMetadata({ title, lyrics, style, instrumental }) {
   const name = title || "Music Automation";
@@ -13,7 +39,7 @@ export function youtubeMetadata({ title, lyrics, style, instrumental }) {
     title: name,
     // An instrumental's lyric is only a template of section markers, which would be the whole description.
     description: instrumental ? `${name}\n\nMusic Automation 연주곡` : [name, "", lyrics].filter(Boolean).join("\n"),
-    tags: [style, instrumental ? "instrumental" : "melody"].filter(Boolean),
+    tags: styleTags(style, instrumental),
   };
 }
 

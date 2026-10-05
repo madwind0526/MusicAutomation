@@ -65,7 +65,9 @@ export class YouTubeUploader {
     const mimeType = extension === ".mp4" ? "video/mp4" : extension === ".mp3" ? "audio/mpeg" : "audio/wav";
     const metadata = {
       snippet: { title, description, tags, categoryId },
-      status: { privacyStatus }
+      // These songs are never made for kids. Saying so on every upload keeps YouTube from falling back on the
+      // channel's default (or from asking in Studio) and from limiting comments and features on the video.
+      status: { privacyStatus, selfDeclaredMadeForKids: false }
     };
     const initiate = await this.fetchImpl(`${UPLOAD_URL}?uploadType=resumable&part=snippet,status`, {
       method: "POST",

@@ -5,7 +5,7 @@ import path from "node:path";
 import test from "node:test";
 
 import { createUploadRegistry } from "./upload-registry.mjs";
-import { uploadLibrarySong, youtubeMetadata } from "./library-upload.mjs";
+import { styleTags, uploadLibrarySong, youtubeMetadata } from "./library-upload.mjs";
 
 const account = (role) => ({ id: `youtube-${role}`, role, label: `${role} 채널`, clientId: "c", clientSecret: "s", refreshToken: "r" });
 const SETTINGS = {
@@ -107,11 +107,26 @@ test("업로드가 실패하면 기록하지도 옮기지도 않는다", async (
 test("메타데이터는 제목·가사·태그로 만든다", () => {
   const meta = youtubeMetadata({ title: "곡", lyrics: "[Verse]\n가사", style: "Style: x", instrumental: false });
   assert.equal(meta.title, "곡");
-  assert.deepEqual(meta.tags, ["Style: x", "melody"]);
+  assert.deepEqual(meta.tags, ["x", "melody"]);
 });
 
 test("업로드 기록은 동시에 끝나도 서로 덮어쓰지 않는다", async () => {
   const registry = createUploadRegistry(path.join(mkdtempSync(path.join(tmpdir(), "music-automation-registry-")), "uploads.json"));
   await Promise.all([registry.record("a", { videoId: "1" }), registry.record("b", { videoId: "2" }), registry.record("c", { videoId: "3" })]);
   assert.deepEqual(Object.keys(await registry.all()).sort(), ["a", "b", "c"]);
+});
+
+test("태그는 장르만 짧게 쓰고 긴 스타일 문장 전체를 넣지 않는다", () => {
+  const long = "Style: Korean acoustic ballad built around a single piano and warm string pad, with a husky, breath-filled female vocal carrying every line like a quiet confession, " + "Fingerpicked acoustic guitar doubles the piano melody in the verses, ".repeat(12);
+  assert.ok(long.length > 500);
+  const tags = styleTags(long, false);
+  assert.deepEqual(tags, ["Korean acoustic ballad built", "melody"].map((tag, index) => (index === 0 ? tags[0] : tag)));
+  assert.ok(tags[0].length <= 30 && tags[0].startsWith("Korean acoustic ballad"));
+  assert.ok(tags.join(",").length <= 500, "YouTube의 태그 전체 길이 한도");
+});
+
+test("한 줄 태그형 연주곡 스타일에서는 첫 장르를 태그로 쓴다", () => {
+  assert.deepEqual(styleTags("Jazz ballad, slow unhurried tempo, cinematic warmth, warm piano sound, upright bass", true), ["Jazz ballad", "instrumental"]);
+  assert.deepEqual(styleTags("", true), ["instrumental"]);
+  assert.deepEqual(styleTags("Style: soul ballad with warm vocals, Smooth piano", false), ["soul ballad", "melody"]);
 });

@@ -1,4 +1,5 @@
 import { SongYueError } from "./errors.mjs";
+import { longFetch } from "./long-fetch.mjs";
 
 const DEFAULT_BASE_URL = "http://127.0.0.1:4311";
 
@@ -38,7 +39,8 @@ async function readResponse(response) {
 }
 
 export class SongYueClient {
-  constructor({ baseUrl = process.env.SONGYUE_API_URL || DEFAULT_BASE_URL, fetchImpl = globalThis.fetch } = {}) {
+  // longFetch, not the global fetch: a song can take longer than the 5 minutes after which fetch drops the request.
+  constructor({ baseUrl = process.env.SONGYUE_API_URL || DEFAULT_BASE_URL, fetchImpl = longFetch } = {}) {
     if (typeof fetchImpl !== "function") throw new TypeError("fetchImpl must be a function");
     this.baseUrl = baseUrl;
     this.fetchImpl = fetchImpl;

@@ -49,7 +49,7 @@ SongYUE2의 자동 표지는 프롬프트에 "음악 스타일 단어와 가수 
 `GET /api/system/stats` — SongYUE2의 `/api/system/stats`(GPU nvidia-smi, CPU, RAM)와 `/api/generate/status`(음악 생성 중), ComfyUI의 `/queue`(이미지 생성 중)를 `Promise.allSettled`로 합친다. 하나가 응답하지 않아도 나머지는 보여 준다. 브라우저는 탭이 보일 때만 2초마다 읽는다. `/api/health`의 `llmProvider`는 체인이 마지막으로 성공한 제공자(`onUsed`)다.
 
 ## 트랙 목록은 한 곳에서 정의하고 순서를 고정한다
-`SONG_LANGUAGES`(server/services/auto-song.mjs, src/types.ts), `ACCOUNT_ROLES`(settings.mjs), `TRACK_LABELS`, 번역 언어(`TRANSLATION_LANGUAGES`), `detectTrack`(가사로 트랙 판별: 가나→ja, 한글→ko, 한자만→zh, 그 외 en)을 함께 고친다. 트랙을 추가할 때는 기본 선택 여부(중국어는 채널이 없어 꺼짐)와 채널 칸, 보관함 필터를 같이 본다.
+`SONG_LANGUAGES`(server/services/auto-song.mjs, src/types.ts), `ACCOUNT_ROLES`(settings.mjs), `TRACK_LABELS`, 번역 언어(`TRANSLATION_LANGUAGES`), `detectTrack`(가사로 트랙 판별: 가나→ja, 한글→ko, 한자만→zh, 그 외 en)을 함께 고친다. 트랙을 추가할 때는 기본 선택 여부(지금은 5개 모두 선택)와 채널 칸, 보관함 필터를 같이 본다.
 
 ## 곡마다 새로 쓰기
 `queueSong`은 첫 곡을 폼 그대로 쓰고 둘째 곡부터 `generateLyricsAndStyles`로 새로 쓴다(스타일은 5후보 중 랜덤 1개). 랜덤으로 고른 주제(`randomDirection`)는 곡마다 `pickDirection`으로 새로 뽑는다. 한 곡이 실패해도 이미 큐에 넣은 곡은 남고 `skipped`에 곡 번호가 담긴다. 테스트용 가짜 LLM은 준비 단계를 거치지 않으면 `startAt: 1`로 첫 응답을 건너뛴다.

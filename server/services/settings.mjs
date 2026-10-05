@@ -33,6 +33,10 @@ export const DEFAULT_SETTINGS = Object.freeze({
     // What happens to a song's video once it is on YouTube: keep | move | delete.
     afterUpload: "keep",
     moveFolder: "",
+    // Mark every upload as AI-generated music (YouTube's "AI use" label) and do not notify subscribers of each
+    // new video: a batch of tracks would otherwise send them a burst of notifications.
+    aiDisclosure: true,
+    notifySubscribers: false,
     accounts: []
   }
 });
@@ -133,6 +137,8 @@ export function normalizeSettings(input = {}) {
       categoryId: cleanString(youtubeInput.categoryId, DEFAULT_SETTINGS.youtube.categoryId),
       afterUpload: AFTER_UPLOAD_ACTIONS.includes(youtubeInput.afterUpload) ? youtubeInput.afterUpload : DEFAULT_SETTINGS.youtube.afterUpload,
       moveFolder: cleanString(youtubeInput.moveFolder),
+      aiDisclosure: typeof youtubeInput.aiDisclosure === "boolean" ? youtubeInput.aiDisclosure : DEFAULT_SETTINGS.youtube.aiDisclosure,
+      notifySubscribers: typeof youtubeInput.notifySubscribers === "boolean" ? youtubeInput.notifySubscribers : DEFAULT_SETTINGS.youtube.notifySubscribers,
       accounts
     }
   };

@@ -3551,3 +3551,40 @@ input[type="range"]::-webkit-slider-thumb {
     height: 8px;
   }
 }
+
+/* Two on/off settings of the YouTube upload: a checkbox with a title and a one line explanation. */
+.check-field {
+  display: flex;
+  align-items: flex-start;
+  gap: 11px;
+  padding: 11px 13px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: #1e1b25;
+  cursor: pointer;
+}
+
+.check-field input {
+  flex: 0 0 auto;
+  width: 16px;
+  height: 16px;
+  margin-top: 2px;
+  accent-color: var(--accent-2);
+}
+
+.check-field span {
+  display: grid;
+  gap: 4px;
+}
+
+.check-field b {
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.check-field small {
+  color: var(--faint);
+  font-size: 10.5px;
+  line-height: 1.55;
+}

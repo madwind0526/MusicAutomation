@@ -51,7 +51,7 @@ stop.bat       :: 4312/5181 과 이 앱의 Electron/Node 프로세스만 종료�
 | `npm start` | 빌드된 `dist/` 를 서빙하며 API 서버만 실행 |
 | `npm run typecheck` | 타입 검사만 |
 | `npm run check` | 서버 파일 전부 `node --check` 문법 검사 |
-| `npm test` | `check` + 전체 테스트 (현재 233개) |
+| `npm test` | `check` + 전체 테스트 (현재 235개) |
 
 커밋 전에는 최소 `npm run typecheck`와 `npm test`를 돌립니다.
 
@@ -157,6 +157,7 @@ YOUTUBE_CLIENT_SECRET=GOCSPX-...
 
 - 제목은 곡 제목, 설명은 제목 + 가사(연주곡은 제목 + 안내 문구), 공개 상태는 설정값입니다.
 - **아동용이 아님**(`selfDeclaredMadeForKids: false`)으로 올립니다. 이 값을 넣기 전에 올라간 영상은 채널 기본값을 따릅니다.
+- **AI 사용 공개**(`status.containsSyntheticMedia: true`, 영상에 "Made with AI" 표시)와 **구독자 알림 끄기**(`notifySubscribers=false`)를 설정에서 켜고 끌 수 있습니다. 기본은 AI 공개 켜짐, 구독자 알림 꺼짐입니다. AI 공개를 끄면 필드를 보내지 않습니다(반대로 주장하지 않음). 이 값을 넣기 전에 올라간 영상은 Studio에서 직접 바꿉니다.
 - 태그는 스타일 문장 전체가 아니라 **장르 키워드 하나 + `melody`/`instrumental`** 입니다(YouTube 태그는 전체 500자를 넘으면 `invalid video keywords`로 거절됩니다).
 - mp4만 올립니다. mp3·wav는 만들기만 하고 올리지 않습니다.
 

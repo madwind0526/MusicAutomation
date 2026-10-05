@@ -94,6 +94,21 @@ test("instrumental LoRAs default to both installed ones and keep the typed list"
   assert.equal(normalizeSettings({ instrumentalLoras: [] }).instrumentalLoras.length, 2);
 });
 
+test("YouTube AI 사용 공개는 기본 켜짐, 구독자 알림은 기본 꺼짐이고 저장한 값을 따른다", () => {
+  const defaults = normalizeSettings({});
+  assert.equal(defaults.youtube.aiDisclosure, true);
+  assert.equal(defaults.youtube.notifySubscribers, false);
+
+  const changed = normalizeSettings({ youtube: { aiDisclosure: false, notifySubscribers: true } });
+  assert.equal(changed.youtube.aiDisclosure, false);
+  assert.equal(changed.youtube.notifySubscribers, true);
+
+  // Anything that is not a boolean falls back to the default instead of being read as true/false.
+  const garbage = normalizeSettings({ youtube: { aiDisclosure: "no", notifySubscribers: 1 } });
+  assert.equal(garbage.youtube.aiDisclosure, true);
+  assert.equal(garbage.youtube.notifySubscribers, false);
+});
+
 test("중국어 채널도 트랙 역할로 연결된다", () => {
   const settings = normalizeSettings({ youtube: { accounts: [{ id: "zh-1", role: "zh", label: "중국어" }, { id: "ko-1", role: "ko" }] } });
   // normalizeSettings keeps the role; a channel only counts as linked once it has its credentials.

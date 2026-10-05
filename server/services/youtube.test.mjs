@@ -79,3 +79,42 @@ test("업로드는 항상 아동용이 아님으로 신고한다", async () => {
   assert.equal(sent.status.selfDeclaredMadeForKids, false);
   assert.equal(sent.status.privacyStatus, "public");
 });
+
+test("업로드는 기본으로 AI 사용을 공개하고 구독자 알림은 보내지 않는다", async () => {
+  const { mkdtemp, writeFile } = await import("node:fs/promises");
+  const os = await import("node:os");
+  const path = await import("node:path");
+  const { YouTubeUploader } = await import("./youtube.mjs");
+  const dir = await mkdtemp(path.join(os.tmpdir(), "yt-ai-"));
+  const file = path.join(dir, "song.mp4");
+  await writeFile(file, Buffer.from("video"));
+
+  async function upload(options) {
+    let initiateUrl = "";
+    let sent = null;
+    const fetchImpl = async (url, init) => {
+      if (String(url).includes("oauth2")) return { ok: true, json: async () => ({ access_token: "token" }) };
+      if (init?.method === "POST") {
+        initiateUrl = String(url);
+        sent = JSON.parse(init.body);
+        return { ok: true, headers: { get: () => "https://upload.example/session" } };
+      }
+      return { ok: true, json: async () => ({ id: "video-1" }) };
+    };
+    await new YouTubeUploader({ fetchImpl }).uploadFile({
+      account: { id: "a", label: "A", clientId: "c", clientSecret: "s", refreshToken: "r" },
+      filePath: file,
+      title: "곡",
+      ...options,
+    });
+    return { initiateUrl, sent };
+  }
+
+  const defaults = await upload({});
+  assert.equal(defaults.sent.status.containsSyntheticMedia, true);
+  assert.match(defaults.initiateUrl, /notifySubscribers=false/);
+
+  const off = await upload({ aiDisclosure: false, notifySubscribers: true });
+  assert.equal("containsSyntheticMedia" in off.sent.status, false, "끄면 필드를 보내지 않는다");
+  assert.match(off.initiateUrl, /notifySubscribers=true/);
+});

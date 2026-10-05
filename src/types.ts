@@ -172,6 +172,10 @@ export interface AppSettings {
   /** What to do with a song's video once it is on YouTube. */
   afterUpload: AfterUploadAction;
   moveFolder: string;
+  /** Upload every video with YouTube's "AI use" label. */
+  youtubeAiDisclosure: boolean;
+  /** Notify subscribers of each new upload (off: a batch of tracks does not send a burst of notifications). */
+  youtubeNotifySubscribers: boolean;
   outputRoot: string;
   /** SongYUE2 names of the LoRAs an instrumental song can use; the first is the default choice. The strength is picked per run. */
   instrumentalLoras: string[];

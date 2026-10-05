@@ -21,6 +21,8 @@ const defaultSettings: AppSettings = {
   youtubePrivacyStatus: "private",
   afterUpload: "keep",
   moveFolder: "",
+  youtubeAiDisclosure: true,
+  youtubeNotifySubscribers: false,
   outputRoot: "",
   instrumentalLoras: [],
 };

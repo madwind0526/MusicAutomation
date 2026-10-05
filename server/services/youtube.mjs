@@ -58,7 +58,7 @@ export class YouTubeUploader {
     return payload.access_token;
   }
 
-  async uploadFile({ account, filePath, title, description = "", tags = [], privacyStatus = "private", categoryId = "10" }) {
+  async uploadFile({ account, filePath, title, description = "", tags = [], privacyStatus = "private", categoryId = "10", aiDisclosure = true, notifySubscribers = false }) {
     const accessToken = await this.refreshAccessToken(account);
     const file = await readFile(filePath);
     const extension = path.extname(filePath).toLowerCase();
@@ -67,9 +67,11 @@ export class YouTubeUploader {
       snippet: { title, description, tags, categoryId },
       // These songs are never made for kids. Saying so on every upload keeps YouTube from falling back on the
       // channel's default (or from asking in Studio) and from limiting comments and features on the video.
-      status: { privacyStatus, selfDeclaredMadeForKids: false }
+      // containsSyntheticMedia is YouTube's "AI use" disclosure. It is only sent when it is on: turning the setting
+      // off must not claim the opposite, only leave the question to Studio.
+      status: { privacyStatus, selfDeclaredMadeForKids: false, ...(aiDisclosure ? { containsSyntheticMedia: true } : {}) }
     };
-    const initiate = await this.fetchImpl(`${UPLOAD_URL}?uploadType=resumable&part=snippet,status`, {
+    const initiate = await this.fetchImpl(`${UPLOAD_URL}?uploadType=resumable&part=snippet,status&notifySubscribers=${notifySubscribers ? "true" : "false"}`, {
       method: "POST",
       headers: {
         Authorization: `Bearer ${accessToken}`,

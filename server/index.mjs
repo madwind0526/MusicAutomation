@@ -160,6 +160,8 @@ async function uploadSong(result, job, _index, options = {}) {
     filePath: result.path,
     ...metadata,
     privacyStatus: youtube.privacyStatus,
+    aiDisclosure: youtube.aiDisclosure,
+    notifySubscribers: youtube.notifySubscribers,
   });
   // Only a video that really reached YouTube may be moved or deleted from this machine.
   if (video.id) {

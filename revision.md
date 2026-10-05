@@ -4,6 +4,8 @@
 
 ## 2026-10-05
 
+- **YouTube AI 사용 공개와 구독 알림 끄기** — 설정에 두 항목 추가(AI 공개 기본 켜짐 → `status.containsSyntheticMedia: true`, 구독 알림 기본 꺼짐 → `notifySubscribers=false`). 자동 업로드와 보관함 업로드 모두 적용. 두 필드는 YouTube API 문서로 확인했다.
+
 - **SongYUE2 응답을 시간제한 없이 기다림** (`ec86d79`) — 곡 하나가 5분을 넘으면 `fetch`가 응답 헤더 제한으로 끊고 "연결할 수 없습니다"로 실패하던 문제를 `server/songyue/long-fetch.mjs`(node:http)로 고쳤다. 그 사이 SongYUE2는 계속 렌더링해서 고아 wav가 남았다.
 - **번역이 비어 나오면 다시 요청** — 중국어 번역이 빈 가사로 와서 두 번째 곡이 통째로 빠지던 문제. 최대 3번 시도한다.
 - **사이드바 간격** — "음악 보관함"과 "음악 생성 중" 카드 사이를 20px 띄움.

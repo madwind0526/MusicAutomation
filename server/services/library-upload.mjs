@@ -69,6 +69,8 @@ export async function uploadLibrarySong({ song, settings, uploader, registry, ap
     filePath: song.path,
     ...youtubeMetadata({ title: song.title, lyrics: song.lyrics, style: song.style, instrumental: isInstrumentalSong(song) }),
     privacyStatus: settings.youtube.privacyStatus,
+    aiDisclosure: settings.youtube.aiDisclosure,
+    notifySubscribers: settings.youtube.notifySubscribers,
   });
   if (!video?.id) throw refuse("YouTube가 영상 번호를 돌려주지 않았습니다.", "YOUTUBE_NO_VIDEO_ID", 502);
 

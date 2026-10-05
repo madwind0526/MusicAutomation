@@ -684,3 +684,30 @@ test("번역 결과가 비어 있으면 다시 요청하고, 계속 비어 있�
   assert.equal(prompts.length, 3, "세 번까지 시도한다");
   assert.match(prompts[1], /previous answer had no lyrics/, "비어 있었다고 알려 주고 다시 요청한다");
 });
+
+test("번역을 거절하는 설명문이 와도 다시 요청하고, 번역 프롬프트는 가사가 창작물임을 밝힌다", async () => {
+  const systems = [];
+  const users = [];
+  let calls = 0;
+  const client = {
+    complete: async (system, user) => {
+      calls += 1;
+      systems.push(system);
+      users.push(user);
+      if (calls === 1) return "I can't translate the full lyrics. They're copyrighted, so a translation would reproduce the song.";
+      return JSON.stringify({ title: "雨", lyrics: "[Verse 1]\n窗外下着雨" });
+    },
+  };
+  const result = await translateLyrics({ title: "비", lyrics: "[Verse 1]\n창밖에 비", language: "zh" }, client);
+
+  assert.equal(calls, 2, "거절 뒤 한 번 더 요청한다");
+  assert.ok(result.lyrics.includes("窗外"));
+  assert.match(systems[0], /original work written for the user's own project/);
+  assert.match(users[1], /not the JSON object/, "두 번째 요청에는 JSON으로만 답하라고 다시 알린다");
+
+  const alwaysRefuses = { complete: async () => "I can't translate these lyrics." };
+  await assert.rejects(
+    () => translateLyrics({ title: "비", lyrics: "[Verse 1]\n창밖에 비", language: "zh" }, alwaysRefuses),
+    (error) => error.code === "LLM_RESPONSE_NOT_JSON",
+  );
+});

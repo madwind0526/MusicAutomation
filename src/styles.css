@@ -3493,3 +3493,61 @@ input[type="range"]::-webkit-slider-thumb {
   background: var(--accent-soft);
   color: var(--accent);
 }
+
+/* The song that is loaded in the footer player: the whole card is lit, not just the picture. */
+.song-card.is-current {
+  border-color: var(--accent);
+  background: linear-gradient(180deg, #221b33, var(--surface) 60%);
+  box-shadow: 0 0 0 1px var(--accent), 0 0 24px rgba(185, 150, 255, 0.28);
+}
+
+.song-card.is-current .song-card-body h3 {
+  color: var(--accent);
+}
+
+.song-card-foot .now-playing {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.equalizer {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 11px;
+}
+
+.equalizer i {
+  width: 3px;
+  height: 4px;
+  border-radius: 1px;
+  background: var(--accent);
+}
+
+/* The bars only move while the song plays; paused they stand still. */
+.song-card.is-playing .equalizer i {
+  animation: equalizer-bounce 0.9s ease-in-out infinite;
+}
+
+.song-card.is-playing .equalizer i:nth-child(2) {
+  animation-delay: 0.2s;
+}
+
+.song-card.is-playing .equalizer i:nth-child(3) {
+  animation-delay: 0.4s;
+}
+
+@keyframes equalizer-bounce {
+  0%, 100% { height: 3px; }
+  50% { height: 11px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .song-card.is-playing .equalizer i {
+    animation: none;
+    height: 8px;
+  }
+}

@@ -289,7 +289,8 @@ export function LibraryPage({ focusStem = "", onFocusHandled, onJobsCreated, job
     <div className="library-grid">
       {visible.map((song) => <div
         key={song.id}
-        className={`song-card${song.archived ? " archived" : ""}`}
+        className={`song-card${song.archived ? " archived" : ""}${playingSongId === song.id ? " is-current" : ""}${playingSongId === song.id && playing ? " is-playing" : ""}`}
+        aria-current={playingSongId === song.id ? "true" : undefined}
         role="button"
         tabIndex={0}
         onClick={() => setSelected(song)}
@@ -375,7 +376,12 @@ export function LibraryPage({ focusStem = "", onFocusHandled, onJobsCreated, job
           <p className="song-card-file">{song.fileName}</p>
           <p className="song-card-excerpt">{excerpt(song.lyrics) || (song.lyrics ? "연주곡 · 가사 없음" : "가사 파일이 없습니다.")}</p>
         </div>
-        <div className="song-card-foot"><span>{song.dateStamp}</span><span>#{song.serial}</span></div>
+        <div className="song-card-foot">
+          {playingSongId === song.id
+            ? <span className="now-playing"><span className="equalizer" aria-hidden="true"><i /><i /><i /></span>{playing ? "재생 중" : "일시정지"}</span>
+            : <span>{song.dateStamp}</span>}
+          <span>#{song.serial}</span>
+        </div>
       </div>)}
     </div>
 

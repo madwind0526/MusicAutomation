@@ -58,3 +58,12 @@
 
 ## SongYUE2 자체 표지는 서버를 재시작해야 바뀐다
 `backend/cover-art.mjs`는 ESM이라 서버 시작 때 한 번 읽는다. 파일을 고쳐도 실행 중인 SongYUE2는 옛 코드를 쓴다. 다만 이 앱이 만드는 영상의 표지는 이 앱이 ComfyUI(Krea2)로 직접 만들어 합성하므로 영상으로는 구분되지 않는다.
+
+## "SongYUE2 서버에 연결할 수 없습니다"의 원인: fetch의 5분 헤더 제한 (해결)
+- **원인:** SongYUE2의 `/api/external/generate`는 곡이 끝나야 응답한다. Node의 기본 `fetch`(undici)는 응답 헤더가 5분(300초) 안에 오지 않으면 `fetch failed`(HeadersTimeoutError)로 끊고, 클라이언트가 이것을 "연결할 수 없습니다"로 바꿨다. 5분 넘게 걸리는 곡(일본어, 긴 곡, GPU가 바쁠 때)이 이렇게 실패했고, **SongYUE2는 요청이 끊긴 뒤에도 계속 렌더링한다**(`/api/generate/status`가 `active: true`, GPU 100%).
+- **해결:** `server/songyue/long-fetch.mjs`(node:http, 응답 시간제한 없음)를 `SongYueClient`의 기본 전송으로 쓴다. 취소(AbortSignal)는 그대로 동작한다.
+- **고아 wav:** 요청이 끊기거나 서버가 재시작돼도 SongYUE2는 우리가 지정한 `output\YYMMDD-N.wav`에 결과를 저장한다. 작업이 이미 끝난(실패한) 뒤라 mp4·가사·스타일이 없는 wav만 남는다. 같은 곡은 재시도로 다시 만들어지므로 보통 지워도 되고, 마음에 들면 곡으로 되살릴 수 있다.
+- **재시도 전에 확인:** SongYUE2가 아직 렌더링 중이면(`/api/generate/status`의 `active`) 끝날 때까지 기다린 뒤 재시도한다.
+
+## 번역 결과가 비어 나옴
+중국어 번역에서 LLM이 `lyrics`를 비워 보낸 일이 있다(그 곡이 통째로 건너뛰어짐). 비어 있으면 다시 요청한다(최대 3번, 두 번째부터 "가사가 비어 있었다"고 알려 줌).

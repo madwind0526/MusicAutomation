@@ -502,7 +502,7 @@ Rules:
 - Singable, not literal: keep the meaning and the syllable feel rather than translating word by word.
 - Add no section tags that were not in the source, and leave no Korean text behind except inside a section tag.`;
 
-const TRANSLATION_ATTEMPTS = 2;
+const TRANSLATION_ATTEMPTS = 3;
 const HANGUL = /[가-힣]/;
 
 const TRANSLATION_LANGUAGE_SCRIPT = Object.freeze({ en: /[A-Za-z]/, ja: /[぀-ヿ一-鿿]/, zh: /[一-鿿]/ });
@@ -523,8 +523,9 @@ export async function translateLyrics({ title, lyrics, language }, client) {
 
   const name = LANGUAGE_NAMES[target];
   let lastError = null;
-  // A translation that still has Korean letters would be sung as garbled sounds, and a second ask
-  // usually fixes a stray word, so this is worth one retry before the whole language is dropped.
+  // A translation that still has Korean letters would be sung as garbled sounds, and an empty answer happens now
+  // and then (a Chinese song came back with no lyrics at all), so a second and third ask are worth it before the
+  // whole language is dropped.
   for (let attempt = 0; attempt < TRANSLATION_ATTEMPTS; attempt += 1) {
     const response = parseJsonObject(
       await client.complete(
@@ -533,15 +534,19 @@ export async function translateLyrics({ title, lyrics, language }, client) {
 Original title: ${String(title ?? "").trim() || "untitled"}
 Original lyrics:
 ${source}
-JSON shape: {"title":"${name} title","lyrics":"${name} lyrics with the same English section tags"}${attempt > 0 ? `
-Your previous answer still contained Korean letters. Translate every word; no Hangul may remain outside the section tags.` : ""}`
+JSON shape: {"title":"${name} title","lyrics":"${name} lyrics with the same English section tags"}${
+        attempt === 0 ? "" : lastError?.code === "LLM_TRANSLATION_EMPTY"
+          ? "\nYour previous answer had no lyrics. Write the complete translated lyrics, every section, in the \"lyrics\" field."
+          : "\nYour previous answer still contained Korean letters. Translate every word; no Hangul may remain outside the section tags."
+      }`
       )
     );
 
     const translated = String(response.lyrics ?? "").trim();
     const translatedTitle = String(response.title ?? "").trim();
     if (!translated) {
-      throw llmError(`${name} 번역 결과가 비어 있습니다.`, { code: "LLM_TRANSLATION_EMPTY", status: 502 });
+      lastError = llmError(`${name} 번역 결과가 비어 있습니다.`, { code: "LLM_TRANSLATION_EMPTY", status: 502 });
+      continue;
     }
     if (!TRANSLATION_LANGUAGE_SCRIPT[target].test(translated) || (target === "zh" && KANA.test(translated.replace(/\[[^\]]*\]/g, "")))) {
       lastError = llmError(`${name} 번역 결과에 해당 언어의 문자가 없습니다.`, { code: "LLM_TRANSLATION_NOT_TRANSLATED", status: 502 });

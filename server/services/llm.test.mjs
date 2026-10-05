@@ -666,3 +666,21 @@ test("연주곡 스타일은 라벨 없는 한 줄 태그이고 예시가 안내
   assert.match(system, /A slow pace is welcome/);
   assert.doesNotMatch(system, /85 and 130 BPM/, "이전의 템포 강제 규칙은 없다");
 });
+
+test("번역 결과가 비어 있으면 다시 요청하고, 계속 비어 있으면 비어 있다는 오류로 알린다", async () => {
+  let calls = 0;
+  const answers = [{ title: "雨", lyrics: "" }, { title: "雨", lyrics: "[Verse 1]\n窗外下着雨" }];
+  const recovers = { complete: async (system, user) => { calls += 1; return JSON.stringify(answers[Math.min(calls - 1, answers.length - 1)] ); } };
+  const result = await translateLyrics({ title: "비", lyrics: "[Verse 1]\n창밖에 비", language: "zh" }, recovers);
+  assert.equal(calls, 2);
+  assert.ok(result.lyrics.includes("窗外"));
+
+  const prompts = [];
+  const alwaysEmpty = { complete: async (system, user) => { prompts.push(user); return JSON.stringify({ title: "雨", lyrics: "" }); } };
+  await assert.rejects(
+    () => translateLyrics({ title: "비", lyrics: "[Verse 1]\n창밖에 비", language: "zh" }, alwaysEmpty),
+    (error) => error.code === "LLM_TRANSLATION_EMPTY",
+  );
+  assert.equal(prompts.length, 3, "세 번까지 시도한다");
+  assert.match(prompts[1], /previous answer had no lyrics/, "비어 있었다고 알려 주고 다시 요청한다");
+});

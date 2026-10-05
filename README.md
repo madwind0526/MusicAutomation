@@ -51,7 +51,7 @@ stop.bat       :: 4312/5181 과 이 앱의 Electron/Node 프로세스만 종료�
 | `npm start` | 빌드된 `dist/` 를 서빙하며 API 서버만 실행 |
 | `npm run typecheck` | 타입 검사만 |
 | `npm run check` | 서버 파일 전부 `node --check` 문법 검사 |
-| `npm test` | `check` + 전체 테스트 (현재 226개) |
+| `npm test` | `check` + 전체 테스트 (현재 233개) |
 
 커밋 전에는 최소 `npm run typecheck`와 `npm test`를 돌립니다.
 

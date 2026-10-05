@@ -245,7 +245,7 @@ select {
 .sidebar-progress {
   display: grid;
   gap: 7px;
-  margin: 0 0 4px;
+  margin: 20px 0 4px;
   padding: 12px 13px;
   border: 1px solid #2e2939;
   border-radius: 9px;

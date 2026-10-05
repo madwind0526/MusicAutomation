@@ -13,9 +13,9 @@ import {
  * language: it is a vocal-free version of the song, but it sits in the same list because it is
  * checked, generated and uploaded to its own channel exactly like a language is.
  */
-export const SONG_LANGUAGES = Object.freeze(["ko", "en", "ja", "inst"]);
+export const SONG_LANGUAGES = Object.freeze(["ko", "en", "ja", "zh", "inst"]);
 
-export const LANGUAGE_LABELS = Object.freeze({ ko: "한국어", en: "영어", ja: "일본어", inst: "악기만" });
+export const LANGUAGE_LABELS = Object.freeze({ ko: "한국어", en: "영어", ja: "일본어", zh: "중국어", inst: "악기만" });
 
 /**
  * The tracks to render, in the fixed track order. Every box is optional, Korean included: a song is always

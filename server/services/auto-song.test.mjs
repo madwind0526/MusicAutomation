@@ -56,7 +56,7 @@ function scriptedClient({ translations = {}, startAt = 0 } = {}) {
     async complete(system, user) {
       log.push({ system, user });
       if (system.includes("translate Korean song lyrics")) {
-        const language = /into English/.test(user) ? "en" : "ja";
+        const language = /into English/.test(user) ? "en" : /into Simplified Chinese/.test(user) ? "zh" : "ja";
         const answer = translations[language];
         if (answer instanceof Error) throw answer;
         if (!answer) throw new Error(`no ${language} translation`);
@@ -292,8 +292,8 @@ test("알 수 없는 언어는 무시된다", async () => {
 });
 
 test("언어 목록과 라벨이 요청 순서를 그대로 쓴다", () => {
-  assert.deepEqual(SONG_LANGUAGES, ["ko", "en", "ja", "inst"]);
-  assert.deepEqual(LANGUAGE_LABELS, { ko: "한국어", en: "영어", ja: "일본어", inst: "악기만" });
+  assert.deepEqual(SONG_LANGUAGES, ["ko", "en", "ja", "zh", "inst"]);
+  assert.deepEqual(LANGUAGE_LABELS, { ko: "한국어", en: "영어", ja: "일본어", zh: "중국어", inst: "악기만" });
 });
 
 // ---------- instrumental-only track ----------
@@ -602,4 +602,24 @@ test("서로 다른 배치는 그림 묶음이 다르다", async () => {
   await queueSong(QUEUE, { client: scriptedClient(), jobManager });
 
   assert.notEqual(jobManager.enqueued[0].request.meta.cover.group, jobManager.enqueued[1].request.meta.cover.group);
+});
+
+test("중국어 트랙은 일본어 다음 순서로 번역되어 곡으로 만들어진다", async () => {
+  const ZH_LYRICS = "[Verse 1]\n窗外下着雨\n\n[Chorus]\n还没睡着的夜晚";
+  const client = scriptedClient({
+    translations: {
+      en: { title: "4 AM", lyrics: EN_LYRICS },
+      ja: { title: "夜更け", lyrics: JA_LYRICS },
+      zh: { title: "凌晨四点", lyrics: ZH_LYRICS },
+    },
+  });
+  const jobManager = stubJobManager();
+  const result = await queueSong({ ...QUEUE, direction: "창가", languages: ["ko", "zh", "inst", "ja", "en"] }, { client, jobManager });
+
+  assert.deepEqual(result.songs.map((song) => song.language), ["ko", "en", "ja", "zh", "inst"], "트랙 순서는 고정이다");
+  const chinese = jobManager.enqueued.find((job) => job.request.meta.language === "zh");
+  assert.equal(chinese.request.lyric, ZH_LYRICS);
+  assert.equal(chinese.request.title, "凌晨四点");
+  assert.equal(chinese.request.mode, "melody");
+  assert.equal(chinese.request.style.includes("Korean"), false, "스타일에서 Korean이 빠진다");
 });

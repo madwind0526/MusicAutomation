@@ -69,8 +69,9 @@ export function CreatePage({ settings, onJobsCreated, onOpenSettings }: CreatePa
   const [outputRoot, setOutputRoot] = useState(settings.outputRoot);
   const [count, setCount] = useState(1);
   const [uploadAfter, setUploadAfter] = useState(true);
-  // All four tracks start checked: one click makes a Korean, English, Japanese and instrumental version.
-  const [languages, setLanguages] = useState<SongLanguage[]>([...SONG_LANGUAGES]);
+  // Korean, English, Japanese and instrumental start checked: one click makes all four versions. Chinese is
+  // opt-in: it only pays off once a Chinese channel is linked, and it adds a fifth render to every song.
+  const [languages, setLanguages] = useState<SongLanguage[]>(["ko", "en", "ja", "inst"]);
   // Checked: lyrics, style and translations are prepared by the start button (a topic is picked when the box is empty).
   const [random, setRandom] = useState(true);
   // Which of the Settings list the instrumental track uses; falls back to the first (the default) if it was removed.

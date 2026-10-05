@@ -11,6 +11,7 @@ const TRACK_FILTERS = [
   { value: "ko", label: "한국어" },
   { value: "en", label: "영어" },
   { value: "ja", label: "일본어" },
+  { value: "zh", label: "중국어" },
   { value: "inst", label: "연주곡" },
 ] as const;
 

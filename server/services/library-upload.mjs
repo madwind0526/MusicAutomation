@@ -4,7 +4,7 @@ import { detectTrack, isInstrumentalSong } from "./regenerate.mjs";
 import { accountForRole } from "./settings.mjs";
 import { isYouTubeVideoFile } from "./youtube.mjs";
 
-export const TRACK_LABELS = Object.freeze({ ko: "한국어", en: "영어", ja: "일본어", inst: "악기만" });
+export const TRACK_LABELS = Object.freeze({ ko: "한국어", en: "영어", ja: "일본어", zh: "중국어", inst: "악기만" });
 
 // YouTube refuses a video whose tags run past 500 characters in all (and a tag is meant to be short). A style
 // prompt is a whole paragraph, so only its genre - the words before the first comma or " with " - becomes a tag.

@@ -14,14 +14,15 @@ export interface StyleOption {
 
 // "inst" is not a language but a vocal-free version of the song. It lives in the same list because
 // it is checked, generated and uploaded to its own channel exactly like a language is.
-export type SongLanguage = "ko" | "en" | "ja" | "inst";
+export type SongLanguage = "ko" | "en" | "ja" | "zh" | "inst";
 
-export const SONG_LANGUAGES: readonly SongLanguage[] = ["ko", "en", "ja", "inst"];
+export const SONG_LANGUAGES: readonly SongLanguage[] = ["ko", "en", "ja", "zh", "inst"];
 
 export const LANGUAGE_LABELS: Record<SongLanguage, string> = {
   ko: "한국어",
   en: "영어",
   ja: "일본어",
+  zh: "중국어",
   inst: "악기만",
 };
 

@@ -1,5 +1,6 @@
 const KANA = /[぀-ヿ]/;
 const HANGUL = /[가-힣]/;
+const HAN = /[一-鿿]/;
 
 /** A song with nothing but section tags in its lyric is an instrumental piece. */
 export function isInstrumentalSong(song) {
@@ -8,12 +9,14 @@ export function isInstrumentalSong(song) {
 
 /**
  * The library only keeps a song's files, not which track it was made for, so it is read back from
- * the lyric: no words is the instrumental track, then Japanese, Korean, and English otherwise.
+ * the lyric: no words is the instrumental track, then Japanese (kana), Korean (hangul), Chinese (Han letters
+ * with neither), and English otherwise.
  */
 export function detectTrack(song) {
   if (isInstrumentalSong(song)) return "inst";
   if (KANA.test(song.lyrics)) return "ja";
   if (HANGUL.test(song.lyrics)) return "ko";
+  if (HAN.test(song.lyrics)) return "zh";
   return "en";
 }
 

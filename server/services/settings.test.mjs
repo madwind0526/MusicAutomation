@@ -93,3 +93,12 @@ test("instrumental LoRAs default to both installed ones and keep the typed list"
   // An emptied list would leave instrumental songs without a LoRA, so the defaults come back.
   assert.equal(normalizeSettings({ instrumentalLoras: [] }).instrumentalLoras.length, 2);
 });
+
+test("중국어 채널도 트랙 역할로 연결된다", () => {
+  const settings = normalizeSettings({ youtube: { accounts: [{ id: "zh-1", role: "zh", label: "중국어" }, { id: "ko-1", role: "ko" }] } });
+  // normalizeSettings keeps the role; a channel only counts as linked once it has its credentials.
+  assert.equal(settings.youtube.accounts.find((account) => account.id === "zh-1").role, "zh");
+  const linked = { youtube: { accounts: settings.youtube.accounts.map((account) => ({ ...account, clientId: "c", clientSecret: "s", refreshToken: "r" })) } };
+  assert.equal(accountForRole(linked, "zh")?.id, "zh-1");
+  assert.equal(accountForRole(linked, "ko")?.id, "ko-1");
+});

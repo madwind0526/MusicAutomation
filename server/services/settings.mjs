@@ -44,8 +44,8 @@ const PRIVACY_STATUSES = new Set(["private", "unlisted", "public"]);
 
 // Each upload channel is bound to exactly one song track: the Korean, English and Japanese vocal
 // versions and the instrumental-only version each go to their own channel.
-export const ACCOUNT_ROLES = Object.freeze(["ko", "en", "ja", "inst"]);
-const ROLE_LABELS = Object.freeze({ ko: "한국어", en: "영어", ja: "일본어", inst: "악기만" });
+export const ACCOUNT_ROLES = Object.freeze(["ko", "en", "ja", "zh", "inst"]);
+const ROLE_LABELS = Object.freeze({ ko: "한국어", en: "영어", ja: "일본어", zh: "중국어", inst: "악기만" });
 
 function cleanString(value, fallback = "") {
   return typeof value === "string" ? value.trim() : fallback;

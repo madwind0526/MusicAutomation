@@ -467,7 +467,30 @@ test("일본어로 번역하면 한글이 남아 있으면 거절한다", async 
   );
 });
 
-test("번역 언어가 영어나 일본어가 아니면 거절한다", async () => {
+test("중국어로 번역하면 간체 한자로 받고 섹션 태그를 유지한다", async () => {
+  const seen = [];
+  const client = { complete: async (system, user) => { seen.push(user); return JSON.stringify({ title: "雨夜", lyrics: "[Verse 1]\n窗外下着雨\n\n[Chorus]\n还没睡着的夜晚" }); } };
+  const result = await translateLyrics({ title: "비 오는 밤", lyrics: "[Verse 1]\n창밖에 비가 온다\n\n[Chorus]\n잠들지 못한 밤", language: "zh" }, client);
+
+  assert.equal(result.language, "zh");
+  assert.ok(result.lyrics.startsWith("[Verse 1]") && result.lyrics.includes("[Chorus]"));
+  assert.match(seen[0], /Simplified Chinese \(Mandarin\)/);
+});
+
+test("중국어 번역에 가나나 한글이 섞이면 거절한다", async () => {
+  const kana = { complete: async () => JSON.stringify({ title: "雨", lyrics: "[Verse 1]\n窓の外は雨" }) };
+  await assert.rejects(
+    () => translateLyrics({ title: "비", lyrics: "[Verse]", language: "zh" }, kana),
+    (error) => error.code === "LLM_TRANSLATION_NOT_TRANSLATED",
+  );
+  const hangul = { complete: async () => JSON.stringify({ title: "雨", lyrics: "[Verse 1]\n窗外 아직 한국어" }) };
+  await assert.rejects(
+    () => translateLyrics({ title: "비", lyrics: "[Verse]", language: "zh" }, hangul),
+    (error) => error.code === "LLM_TRANSLATION_NOT_TRANSLATED",
+  );
+});
+
+test("번역 언어가 영어·일본어·중국어가 아니면 거절한다", async () => {
   await assert.rejects(
     () => translateLyrics({ title: "창", lyrics: "[Verse]", language: "fr" }, { complete: async () => "{}" }),
     (error) => error.code === "LLM_TRANSLATION_LANGUAGE_INVALID",

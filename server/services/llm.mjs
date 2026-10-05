@@ -488,9 +488,9 @@ JSON shape: {"title":"Korean title","lyrics":"Korean lyrics including the Englis
 }
 
 /** Languages the create page can additionally render the same song in. */
-export const TRANSLATION_LANGUAGES = Object.freeze(["en", "ja"]);
+export const TRANSLATION_LANGUAGES = Object.freeze(["en", "ja", "zh"]);
 
-const LANGUAGE_NAMES = Object.freeze({ en: "English", ja: "Japanese" });
+const LANGUAGE_NAMES = Object.freeze({ en: "English", ja: "Japanese", zh: "Simplified Chinese (Mandarin)" });
 
 const TRANSLATION_SYSTEM_PROMPT = `You translate Korean song lyrics.
 Answer with one JSON object only, no commentary and no code fence.
@@ -505,7 +505,9 @@ Rules:
 const TRANSLATION_ATTEMPTS = 2;
 const HANGUL = /[가-힣]/;
 
-const TRANSLATION_LANGUAGE_SCRIPT = Object.freeze({ en: /[A-Za-z]/, ja: /[぀-ヿ一-鿿]/ });
+const TRANSLATION_LANGUAGE_SCRIPT = Object.freeze({ en: /[A-Za-z]/, ja: /[぀-ヿ一-鿿]/, zh: /[一-鿿]/ });
+// Chinese is written in Han letters only: kana would make it a Japanese song, which has its own track.
+const KANA = /[぀-ヿ]/;
 
 /**
  * Translates a finished Korean song so the same style can be rendered in another language. The
@@ -541,7 +543,7 @@ Your previous answer still contained Korean letters. Translate every word; no Ha
     if (!translated) {
       throw llmError(`${name} 번역 결과가 비어 있습니다.`, { code: "LLM_TRANSLATION_EMPTY", status: 502 });
     }
-    if (!TRANSLATION_LANGUAGE_SCRIPT[target].test(translated)) {
+    if (!TRANSLATION_LANGUAGE_SCRIPT[target].test(translated) || (target === "zh" && KANA.test(translated.replace(/\[[^\]]*\]/g, "")))) {
       lastError = llmError(`${name} 번역 결과에 해당 언어의 문자가 없습니다.`, { code: "LLM_TRANSLATION_NOT_TRANSLATED", status: 502 });
       continue;
     }

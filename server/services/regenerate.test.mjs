@@ -14,6 +14,8 @@ test("태그만 있는 가사는 연주곡으로 본다", () => {
 test("가사의 글자로 어느 트랙인지 알아본다", () => {
   assert.equal(detectTrack(song("[Verse]\n안녕 하루")), "ko");
   assert.equal(detectTrack(song("[Verse]\n灯りを消した")), "ja");
+  assert.equal(detectTrack(song("[Verse]\n窗外下着雨")), "zh", "한자뿐이고 가나·한글이 없으면 중국어");
+  assert.equal(detectTrack(song("[Verse]\n窓の外は雨 雨")), "ja", "가나가 있으면 일본어");
   assert.equal(detectTrack(song("[Verse]\nStanding alone")), "en");
   assert.equal(detectTrack(song("[Intro]\n[Instrumental]")), "inst");
 });

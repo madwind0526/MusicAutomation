@@ -29,7 +29,7 @@
 ## Architecture
 
 - API on 4312, UI on 5181, SongYUE2 on 4311. Ports are allocated in `C:\Claude\PORTS.md`.
-- Tracks are `ko` / `en` / `ja` / `inst`. Each track maps to at most one YouTube channel via `settings.youtube.accounts[].role` (`accountForRole()`), never round-robin.
+- Tracks are `ko` / `en` / `ja` / `zh` / `inst`. Each track maps to at most one YouTube channel via `settings.youtube.accounts[].role` (`accountForRole()`), never round-robin.
 - Secrets live in `data/runtime/secrets.json`, non-sensitive settings in `settings.json`. Both are gitignored.
 - Songs are `YYMMDD-{serial}.{ext}` with `-lyric.txt` and `-style.txt` beside them; titles live in `output/.songs.json`.
 - A new track means editing `ACCOUNT_ROLES` (settings.mjs) and `SONG_LANGUAGES` (auto-song.mjs, src/types.ts) together.
@@ -41,4 +41,3 @@
 - Keep `memory-bank/active-context.md` concise and current.
 - Append transient findings to `memory-bank/CACHE.md` during a wave.
 - Flush reusable findings to the appropriate file under `memory-bank/knowledge/` when a wave completes.
-

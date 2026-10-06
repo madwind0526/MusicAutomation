@@ -3769,3 +3769,13 @@ input[type="range"]::-webkit-slider-thumb {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+
+/* The opened list of a select is drawn by the browser: without these it is white with the page's light text. */
+select {
+  color-scheme: dark;
+}
+
+select option {
+  background: #1e1b25;
+  color: #ece9f4;
+}

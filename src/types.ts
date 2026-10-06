@@ -337,6 +337,8 @@ export interface LibraryUpload {
 export interface Library {
   outputRoot: string;
   archiveRoot: string;
+  /** Songs cleared from the list that are still on disk. */
+  hiddenCount?: number;
   songs: LibrarySong[];
 }
 

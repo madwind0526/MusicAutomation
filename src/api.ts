@@ -52,6 +52,8 @@ export const api = {
     }),
   llmStatus: () => request<LlmStatus>("/llm/status"),
   getLibrary: () => request<Library>("/library"),
+  hideAllSongs: () => request<{ hidden: number }>("/library/hide-all", { method: "POST" }),
+  showAllSongs: () => request<{ hidden: number }>("/library/show-all", { method: "POST" }),
   updateSong: (id: string, patch: { title?: string; lyrics?: string; style?: string }) =>
     request<{ id: string; title: string; lyrics: string; style: string }>(`/library/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(patch) }),
   uploadSongToYoutube: (id: string) =>

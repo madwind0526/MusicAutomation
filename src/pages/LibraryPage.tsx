@@ -65,6 +65,9 @@ export function LibraryPage({ focusStem = "", onFocusHandled, onJobsCreated, job
   // The card being uploaded to YouTube right now (one at a time: an upload takes a while).
   const [uploadingId, setUploadingId] = useState("");
   const [filtersOpen, setFiltersOpen] = useState(false);
+  // Songs cleared from the list (files kept); and the confirmation for clearing it.
+  const [hiddenCount, setHiddenCount] = useState(0);
+  const [confirmClear, setConfirmClear] = useState(false);
   const [trackFilter, setTrackFilter] = useState<TrackFilter>("all");
   const [formatFilter, setFormatFilter] = useState<FormatFilter>("all");
   const [storeFilter, setStoreFilter] = useState<StoreFilter>("all");
@@ -79,6 +82,7 @@ export function LibraryPage({ focusStem = "", onFocusHandled, onJobsCreated, job
       setSongs(library.songs);
       setOutputRoot(library.outputRoot);
       setArchiveRoot(library.archiveRoot ?? "");
+      setHiddenCount(library.hiddenCount ?? 0);
       setError("");
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "보관함을 불러오지 못했습니다.");
@@ -116,6 +120,27 @@ export function LibraryPage({ focusStem = "", onFocusHandled, onJobsCreated, job
     knownFinished.current = finishedSignature;
     if (grew) void load(true);
   }, [finishedSignature, load]);
+
+  const clearList = useCallback(async () => {
+    setConfirmClear(false);
+    try {
+      await api.hideAllSongs();
+      setNotice("목록을 비웠습니다. 노래 파일은 그대로 있습니다.");
+      await load(true);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "목록을 비우지 못했습니다.");
+    }
+  }, [load]);
+
+  const showAgain = useCallback(async () => {
+    try {
+      await api.showAllSongs();
+      setNotice("숨긴 곡을 다시 표시합니다.");
+      await load(true);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "목록을 되돌리지 못했습니다.");
+    }
+  }, [load]);
 
   const remove = useCallback(async (song: LibrarySong) => {
     setPendingDelete(null);
@@ -268,6 +293,10 @@ export function LibraryPage({ focusStem = "", onFocusHandled, onJobsCreated, job
         <button type="button" aria-label="보관함 새로 고침" title="보관함 새로 고침" disabled={loading || reloading} onClick={() => void load(true)}>
           {reloading ? <LoaderCircle className="spin" /> : <RefreshCw />}
         </button>
+        {confirmClear
+          ? <span className="clear-confirm">목록에서만 지우고 파일은 둡니다. <button type="button" className="soft-button" onClick={() => void clearList()}>지우기</button><button type="button" className="ghost-button" onClick={() => setConfirmClear(false)}>취소</button></span>
+          : <button type="button" className="soft-button" disabled={songs.length === 0} onClick={() => setConfirmClear(true)}><Trash2 /> 목록 비우기</button>}
+        {hiddenCount > 0 && <button type="button" className="ghost-button" onClick={() => void showAgain()}>숨긴 곡 {hiddenCount}개 다시 보기</button>}
         <button type="button" className="soft-button" disabled={Boolean(coverProgress) || !songs.some((song) => song.format === "mp4")} onClick={() => void recoverAll()}>
           {coverProgress ? <LoaderCircle className="spin" /> : <ImagePlus />} 앨범 사진 전부 바꾸기
         </button>

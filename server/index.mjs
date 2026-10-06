@@ -28,6 +28,7 @@ import { YouTubeUploader, isYouTubeVideoFile } from "./services/youtube.mjs";
 import { applyAfterUpload } from "./services/after-upload.mjs";
 import { updateLibrarySong } from "./services/library-edit.mjs";
 import { uploadLibrarySong, youtubeMetadata } from "./services/library-upload.mjs";
+import { createHiddenList } from "./services/library-hidden.mjs";
 import { resolveInstrumentalLora } from "./songyue/request.mjs";
 import { createUploadRegistry } from "./services/upload-registry.mjs";
 import { buildRegenerationRequest, detectTrack } from "./services/regenerate.mjs";
@@ -86,6 +87,8 @@ function instructionSeeds() {
 const instructionService = createInstructionService({ root: ROOT, getSettings: () => settingsService.load(), seeds: instructionSeeds() });
 // Which songs are already on YouTube, keyed by file stem, so the library can show it and never upload twice.
 const uploadRegistry = createUploadRegistry(path.join(ROOT, "data", "runtime", "uploads.json"));
+// Songs the user cleared from the library list; their files are left alone.
+const hiddenSongs = createHiddenList(path.join(ROOT, "data", "runtime", "library-hidden.json"));
 const libraryUploadsInFlight = new Set();
 const pendingAuthorizations = new Map();
 
@@ -179,9 +182,11 @@ async function uploadSong(result, job, _index, options = {}) {
     aiDisclosure: youtube.aiDisclosure,
     notifySubscribers: youtube.notifySubscribers,
   });
+  // Declared out here because the result below reads it whether or not the video got an id.
+  let playlist = { added: false, error: "" };
   // Only a video that really reached YouTube may be moved or deleted from this machine.
   if (video.id) {
-    const playlist = await youTubeUploader.addUploadedToPlaylist({ account, videoId: video.id });
+    playlist = await youTubeUploader.addUploadedToPlaylist({ account, videoId: video.id });
     if (playlist.error) console.warn(`[upload] ${account.label}: ${playlist.error}`);
     await uploadRegistry.record(result.stem, {
       videoId: video.id,
@@ -199,7 +204,7 @@ async function uploadSong(result, job, _index, options = {}) {
     accountLabel: account.label,
     videoId: video.id ?? null,
     url: video.id ? `https://www.youtube.com/watch?v=${video.id}` : null,
-    playlistError: playlist?.error ?? "",
+    playlistError: playlist.error,
   };
 }
 
@@ -300,12 +305,16 @@ async function readAllSongs(settings) {
 
 async function handleLibrary(response) {
   const settings = await settingsService.load();
-  const { outputRoot, archiveRoot, songs } = await readAllSongs(settings);
+  const { outputRoot, archiveRoot, songs: allSongs } = await readAllSongs(settings);
   const uploads = await uploadRegistry.all();
+  const hidden = await hiddenSongs.all();
+  const songs = allSongs.filter((song) => !hidden.has(song.stem));
   // The audio src is a same-origin API route so the popup player does not need file:// access.
   sendJson(response, 200, {
     outputRoot,
     archiveRoot,
+    // How many songs are cleared from the list but still on disk.
+    hiddenCount: allSongs.length - songs.length,
     songs: songs.map((song) => ({
       ...song,
       audioUrl: `/api/library/audio/${encodeURIComponent(song.id)}`,
@@ -313,6 +322,20 @@ async function handleLibrary(response) {
       upload: uploads[song.stem] ?? null,
     })),
   });
+}
+
+// Clears the list: every song shown now is hidden from it. Nothing is deleted - files, uploads and the songs made
+// later are untouched, and "show again" brings the hidden ones back.
+async function handleLibraryHideAll(response) {
+  const settings = await settingsService.load();
+  const { songs } = await readAllSongs(settings);
+  await hiddenSongs.add(songs.map((song) => song.stem));
+  sendJson(response, 200, { hidden: (await hiddenSongs.all()).size });
+}
+
+async function handleLibraryShowAll(response) {
+  await hiddenSongs.clear();
+  sendJson(response, 200, { hidden: 0 });
 }
 
 // Uploads one library song to the channel of its track and then moves it like an automatic upload does.
@@ -876,6 +899,8 @@ const server = createServer(async (request, response) => {
     const instructionGenerate = /^\/api\/instruction\/([a-z]+)\/generate$/.exec(pathname);
     if (instructionGenerate && method === "POST") return await handleInstructionGenerate(instructionGenerate[1], request, response);
     if (pathname === "/api/library" && method === "GET") return await handleLibrary(response);
+    if (pathname === "/api/library/hide-all" && method === "POST") return await handleLibraryHideAll(response);
+    if (pathname === "/api/library/show-all" && method === "POST") return await handleLibraryShowAll(response);
     const libraryAudio = /^\/api\/library\/audio\/(.+)$/.exec(pathname);
     if (libraryAudio && method === "GET") return await handleLibraryAudio(decodeURIComponent(libraryAudio[1]), response);
     const libraryThumb = /^\/api\/library\/thumb\/(.+)$/.exec(pathname);

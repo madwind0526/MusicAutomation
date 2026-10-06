@@ -242,7 +242,7 @@ Answer with one JSON object only, no commentary and no code fence.
 Rules:
 - Write "title" in natural Korean, as a short song title.
 - Write "lyrics" in natural Korean, the way a Korean singer would actually sing it.
-- Write like a singer-songwriter's diary entry sung aloud: concrete, personal images and honest feeling, not slogans or generic pop phrases.
+- Write concrete, vivid images and honest feeling, not slogans or generic pop phrases. Let the voice, imagery and rhythm of the words fit the genre and mood of the direction.
 - Use English section tags in the lyrics: [Intro], [Verse], [Pre-Chorus], [Chorus], [Post-Chorus], [Bridge], [Outro].
 - Put each tag on its own line, followed by a blank line before the next tag.
 - Keep the lyrics singable: consistent syllable counts per line, no prose paragraphs, no annotations.`;

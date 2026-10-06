@@ -29,6 +29,20 @@ function normalizeLanguages(input) {
   return selected.length ? selected : ["ko"];
 }
 
+const DEFAULT_SHORT_PERCENT = 30;
+
+/**
+ * Whether this song is written short (about 2:30). "mixed" makes that share of the songs short, so a few short
+ * pieces sit among the full-length ones. Only sung songs have a length to choose; an instrumental keeps SongYUE2's template.
+ */
+function wantShort(input, mode, random = Math.random) {
+  if (mode !== "melody") return false;
+  if (input.length === "short") return true;
+  if (input.length !== "mixed") return false;
+  const percent = Number.isFinite(Number(input.shortPercent)) ? Math.min(100, Math.max(0, Number(input.shortPercent))) : DEFAULT_SHORT_PERCENT;
+  return random() * 100 < percent;
+}
+
 /** A genre from the instruction lists fixes the style: one style prompt in that genre instead of five alternatives. */
 function genreOptions(picks) {
   return picks?.genre ? { genre: picks.genre, styleCount: 1 } : {};
@@ -87,7 +101,8 @@ export async function prepareSong(input = {}, { client, onStep, instruction } = 
   }
 
   report("lyrics", mode === "instrumental" ? "연주곡 구성을 만드는 중" : "가사를 만드는 중");
-  const source = await generateLyricsAndStyles({ direction, mode, ...(mode === "instrumental" ? {} : genreOptions(picks)) }, client);
+  const short = wantShort(input, mode);
+  const source = await generateLyricsAndStyles({ direction, mode, length: short ? "short" : "normal", ...(mode === "instrumental" ? {} : genreOptions(picks)) }, client);
   report("styles", "스타일을 만드는 중");
 
   const selectedStyleIndex = pickStyleIndex(source.styles.length);
@@ -115,6 +130,8 @@ export async function prepareSong(input = {}, { client, onStep, instruction } = 
     directionPicked: !typed,
     // What the lists gave this song (null when the old pool was used); the browser sends it back with the queue request.
     picks,
+    // True when the lyric was written for a short song (about 2:30).
+    short,
     title: source.title,
     lyrics: source.lyrics,
     mode,
@@ -180,7 +197,7 @@ export async function queueSong(input = {}, { client, jobManager, onStep, instru
         if (songPicks) songDirection = composeDirection(songPicks, { instrumental: mode === "instrumental" });
         else if (randomDirection) songDirection = pickDirection({ mode });
       }
-      written = await writeSongText({ direction: songDirection, mode, index, form: { title, lyrics: lyric, baseStyle }, report, client, picks: songPicks });
+      written = await writeSongText({ direction: songDirection, mode, index, form: { title, lyrics: lyric, baseStyle }, report, client, picks: songPicks, short: index > 0 && wantShort(input, mode) });
     } catch (error) {
       // One song that cannot be written must not throw away the songs already queued.
       skipped.push({ song: index + 1, error: messageOf(error) });
@@ -251,10 +268,10 @@ export async function queueSong(input = {}, { client, jobManager, onStep, instru
  * hand-picked style are used exactly as they are; every song after it is written fresh from the same
  * direction, which is what makes "만들 곡 수" a number of different songs.
  */
-async function writeSongText({ direction, mode, index, form, report, client, picks }) {
+async function writeSongText({ direction, mode, index, form, report, client, picks, short = false }) {
   if (index === 0) return { title: form.title, lyrics: form.lyrics, baseStyle: form.baseStyle };
-  report("lyrics", mode === "instrumental" ? `${index + 1}번째 연주곡 구성을 만드는 중` : `${index + 1}번째 가사를 만드는 중`);
-  const written = await generateLyricsAndStyles({ direction, mode, ...(mode === "instrumental" ? {} : genreOptions(picks)) }, client);
+  report("lyrics", mode === "instrumental" ? `${index + 1}번째 연주곡 구성을 만드는 중` : `${index + 1}번째 ${short ? "짧은 곡 " : ""}가사를 만드는 중`);
+  const written = await generateLyricsAndStyles({ direction, mode, length: short ? "short" : "normal", ...(mode === "instrumental" ? {} : genreOptions(picks)) }, client);
   const style = pickStylePrompt(written.styles);
   const incomplete = !String(written.title ?? "").trim() || !style || (mode === "melody" && !String(written.lyrics ?? "").trim());
   if (incomplete) throw new SongYueError("가사나 스타일을 만들지 못했습니다.", { code: "TEXT_INCOMPLETE", status: 502 });

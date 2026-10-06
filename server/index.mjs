@@ -634,6 +634,7 @@ async function handlePrepareSong(request, response) {
     directionPicked: result.directionPicked,
     // What the instruction lists gave this song (null when the old pool was used); sent back with the queue request.
     picks: result.picks,
+    short: result.short,
     title: result.title,
     lyrics: result.lyrics,
     mode: result.mode,

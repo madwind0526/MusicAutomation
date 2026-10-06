@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Check, ChevronDown, FileAudio, FolderOpen, LoaderCircle, RefreshCw, Shuffle, Sparkles, WandSparkles } from "lucide-react";
 import { api } from "../api";
-import type { AppSettings, GenerationJob, OutputFormat, SongLanguage, SongMode, SongPicks, SongTranslation, StyleOption } from "../types";
+import type { AppSettings, GenerationJob, OutputFormat, SongLanguage, SongLength, SongMode, SongPicks, SongTranslation, StyleOption } from "../types";
 import { LANGUAGE_LABELS, SONG_LANGUAGES } from "../types";
 import { Toggle } from "../components/Toggle";
 import { pickFolder } from "../lib/filePicker";
@@ -84,6 +84,8 @@ export function CreatePage({ settings, onJobsCreated, onOpenSettings }: CreatePa
   const [format, setFormat] = useState<OutputFormat>("mp4");
   const [outputRoot, setOutputRoot] = useState(settings.outputRoot);
   const [count, setCount] = useState(1);
+  const [songLength, setSongLength] = useState<SongLength>("normal");
+  const [shortPercent, setShortPercent] = useState(30);
   const [uploadAfter, setUploadAfter] = useState(true);
   // Every track starts checked: one click makes the Korean, English, Japanese, Chinese and instrumental versions.
   const [languages, setLanguages] = useState<SongLanguage[]>([...SONG_LANGUAGES]);
@@ -173,7 +175,7 @@ export function CreatePage({ settings, onJobsCreated, onOpenSettings }: CreatePa
       });
     }, 9000);
     try {
-      const result = await api.prepareSong({ direction, mode, languages });
+      const result = await api.prepareSong({ direction, mode, languages, length: songLength, shortPercent });
       // The snapshot is what gets submitted: React has not flushed the setters below yet, so
       // reading the state variables here would still yield the previous, empty values.
       const form: SongForm = {
@@ -200,6 +202,7 @@ export function CreatePage({ settings, onJobsCreated, onOpenSettings }: CreatePa
       setMessage([
         result.directionPicked ? "주제를 골랐습니다." : "방향대로 준비했습니다.",
         result.picks ? `선택: ${picksText(result.picks)}` : "",
+        result.short ? "이번 곡은 짧게(약 2분 30초) 만들었습니다." : "",
         failed ? `실패: ${failed}` : "",
       ].filter(Boolean).join(" "));
       // Preparing only took the first request; generation and upload run from here without a
@@ -251,6 +254,8 @@ export function CreatePage({ settings, onJobsCreated, onOpenSettings }: CreatePa
         outputFormat: format,
         outputRoot,
         count,
+        length: songLength,
+        shortPercent,
         randomDirection: form.directionPicked === true,
         picks: form.picks ?? undefined,
         upload: uploadAfter,
@@ -363,6 +368,7 @@ export function CreatePage({ settings, onJobsCreated, onOpenSettings }: CreatePa
           <div className="setting-block"><label>출력 형식</label>{skipsUpload && <small className="field-warn">MP3/WAV는 YouTube에 올릴 수 없어 자동 업로드가 건너뛰어집니다. 업로드하려면 MP4를 선택하세요.</small>}<div className="format-picker">{(["wav", "mp3", "mp4"] as OutputFormat[]).map((item) => <button key={item} className={format === item ? "active" : ""} onClick={() => setFormat(item)}>{item.toUpperCase()}{item === "mp4" && <small>영상</small>}</button>)}</div></div>
           <div className="setting-block"><label>저장 폴더</label><div className="path-input"><input value={outputRoot} onChange={(e) => setOutputRoot(e.target.value)} placeholder="기본: 프로젝트의 output 폴더" /><button type="button" aria-label="저장 폴더 선택" onClick={chooseOutputRoot}><FolderOpen /></button></div><small>저장 위치: {`{폴더}\\YYMMDD-일련 번호.${format}`} (가사·스타일 txt 포함)</small></div>
           <div className="setting-block"><label>만들 곡 수</label><div className="number-stepper"><button onClick={() => setCount(Math.max(1, count - 1))}>−</button><input type="number" min="1" max="100" value={count} onChange={(e) => setCount(Math.min(100, Math.max(1, Number(e.target.value))))} /><button onClick={() => setCount(Math.min(100, count + 1))}>＋</button></div><small>2곡 이상이면 첫 곡을 제외한 나머지는 방향에서 새로 써서, 곡마다 다른 가사·다른 스타일이 됩니다.</small></div>
+          <div className="setting-block"><label>노래 길이</label><select value={songLength} onChange={(e) => setSongLength(e.target.value as SongLength)}><option value="normal">보통 (약 3분 30초~4분)</option><option value="short">짧게 (약 2분 30초)</option><option value="mixed">섞기 (일부만 짧게)</option></select>{songLength === "mixed" && <div className="number-stepper"><button onClick={() => setShortPercent(Math.max(0, shortPercent - 10))}>−</button><input type="number" min="0" max="100" value={shortPercent} onChange={(e) => setShortPercent(Math.min(100, Math.max(0, Number(e.target.value) || 0)))} /><button onClick={() => setShortPercent(Math.min(100, shortPercent + 10))}>＋</button></div>}<small>{songLength === "mixed" ? `곡마다 ${shortPercent}%의 확률로 짧은 곡이 됩니다. ` : ""}노래의 구간 수로 길이를 정하며 연주곡 길이는 바뀌지 않습니다. 랜덤으로 만들 때는 첫 곡부터 적용되고, 직접 쓴 가사는 그대로 씁니다.</small></div>
           <div className="upload-summary"><div><span>YouTube 업로드 채널</span>{!uploadAfter && <b>업로드 안 함</b>}</div>{languages.filter((language) => mode === "melody" || language === "ko").map((language) => { const channel = channelFor(language); return <p key={language}>{LANGUAGE_LABELS[language]} → {channel ? channel.channelName : "채널 연결 안 됨 (업로드 안 함)"}</p>; })}<label className="upload-hold"><input type="checkbox" checked={uploadAfter} onChange={(event) => setUploadAfter(event.target.checked)} /> 만든 뒤 YouTube에 자동 업로드</label><button onClick={onOpenSettings}>계정 설정</button></div>
           <div className="setting-block">
             <label>배치 생성 <em>{languages.length}개 · 총 {trackCount * count}곡</em></label>

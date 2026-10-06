@@ -34,7 +34,12 @@ export interface SongTranslation {
 }
 
 /** Step 1 result: everything the form shows before anything is rendered. */
+/** How long the sung songs are: normal (full), short (about 2:30) or a share of them short. Instrumentals keep their length. */
+export type SongLength = "normal" | "short" | "mixed";
+
 export interface PreparedSong {
+  /** True when the lyric was written for a short song. */
+  short?: boolean;
   direction: string;
   directionPicked: boolean;
   /** What the instruction lists gave this song; null when the old phrase pool was used. */
@@ -52,12 +57,16 @@ export interface PreparedSong {
 }
 
 export interface PrepareSongRequest {
+  length?: SongLength;
+  shortPercent?: number;
   direction: string;
   mode: SongMode;
   languages: SongLanguage[];
 }
 
 export interface QueueSongRequest {
+  length?: SongLength;
+  shortPercent?: number;
   title: string;
   direction: string;
   /** False = make the songs only; upload later from the job card. */

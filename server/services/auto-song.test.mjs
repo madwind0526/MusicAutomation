@@ -754,3 +754,44 @@ test("목록 서비스가 없으면 구성이 와도 예전 방식 그대로다"
   assert.equal(jobManager.enqueued[0].request.meta.cover.artStyle, undefined);
   assert.equal(jobManager.enqueued.length, 2);
 });
+
+// ---------- song length ----------
+
+const SHORT_NOTE = /about two and a half minutes/;
+const lyricRequests = (client) => client.log.filter((entry) => entry.user.includes("Write finished, high quality Korean lyrics"));
+
+test("짧게를 고르면 준비하는 가사 요청에 짧은 구조가 들어가고 결과에 표시된다", async () => {
+  const client = scriptedClient();
+  const result = await prepareSong({ direction: "방향", languages: ["ko"], length: "short" }, { client });
+  assert.equal(result.short, true);
+  assert.match(lyricRequests(client)[0].user, SHORT_NOTE);
+});
+
+test("길이를 고르지 않으면 보통 길이로 쓴다", async () => {
+  const client = scriptedClient();
+  const result = await prepareSong({ direction: "방향", languages: ["ko"] }, { client });
+  assert.equal(result.short, false);
+  assert.doesNotMatch(lyricRequests(client)[0].user, SHORT_NOTE);
+});
+
+test("섞기는 비율에 따라 일부만 짧게 하고 0%와 100%는 항상 같다", async () => {
+  const none = scriptedClient();
+  assert.equal((await prepareSong({ direction: "방향", languages: ["ko"], length: "mixed", shortPercent: 0 }, { client: none })).short, false);
+  const all = scriptedClient();
+  assert.equal((await prepareSong({ direction: "방향", languages: ["ko"], length: "mixed", shortPercent: 100 }, { client: all })).short, true);
+});
+
+test("연주곡은 길이를 고르는 일이 없고 그대로 둔다", async () => {
+  const client = scriptedClient();
+  const result = await prepareSong({ direction: "방향", mode: "instrumental", languages: ["ko"], length: "short" }, { client });
+  assert.equal(result.short, false);
+  assert.ok(client.log.every((entry) => !SHORT_NOTE.test(entry.user)));
+});
+
+test("곡이 여럿이면 둘째 곡부터 새로 쓰는 가사에 짧은 구조가 들어간다", async () => {
+  const client = scriptedClient({ startAt: 1 });
+  await queueSong({ ...QUEUE, direction: "방향", count: 2, length: "short" }, { client, jobManager: stubJobManager() });
+  const requests = lyricRequests(client);
+  assert.equal(requests.length, 1, "첫 곡은 화면에 있는 내용을 쓰므로 새로 쓴 것은 둘째 곡 하나다");
+  assert.match(requests[0].user, SHORT_NOTE);
+});

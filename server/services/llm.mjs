@@ -455,7 +455,11 @@ function retryNote(best, lastError, attempt, count = STYLE_COUNT) {
   return notices[Math.min(attempt, notices.length - 1)];
 }
 
-export async function generateLyricsAndStyles({ direction, mode = "melody", genre = "", styleCount }, client) {
+// A short song is the same lyric with fewer sections: SongYUE2 renders one stretch of audio per section, so the
+// number of sections is what sets the length (about 2:30 for this shape against 3:30-4:00 for a full song).
+const SHORT_SONG_NOTE = "Make it a short song of about two and a half minutes: use only [Intro], [Verse], [Chorus], [Verse], [Chorus] and [Outro], with no Pre-Chorus, Bridge or Post-Chorus, and about four lines in each verse and chorus.";
+
+export async function generateLyricsAndStyles({ direction, mode = "melody", genre = "", styleCount, length = "normal" }, client) {
   const cleanDirection = String(direction ?? "").trim();
   if (!cleanDirection) throw llmError("만들고 싶은 노래의 방향을 입력해 주세요.", { code: "LLM_DIRECTION_REQUIRED", status: 400 });
   if (!new Set(["melody", "instrumental"]).has(mode)) {
@@ -487,7 +491,7 @@ JSON shape: {"title":"Korean title","instrumentalPrompt":"English prompt describ
     const response = parseJsonObject(
       await client.complete(
         LYRIC_SYSTEM_PROMPT,
-        `Write finished, high quality Korean lyrics for the direction below.${genre ? `\nThe genre is ${genre}. Let the imagery, wording and rhythm of the lyrics suit this genre.` : ""}
+        `Write finished, high quality Korean lyrics for the direction below.${genre ? `\nThe genre is ${genre}. Let the imagery, wording and rhythm of the lyrics suit this genre.` : ""}${length === "short" ? `\n${SHORT_SONG_NOTE}` : ""}
 Direction: ${cleanDirection}
 JSON shape: {"title":"Korean title","lyrics":"Korean lyrics including the English section tags"}`
       )

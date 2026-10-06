@@ -697,10 +697,13 @@ Rules:
   let lastError = null;
   for (let round = 0; round < INSTRUCTION_MAX_ROUNDS && items.length < wanted; round += 1) {
     const ask = Math.min(INSTRUCTION_BATCH, wanted - items.length);
+    // The CLI models follow the instructions that sit in the user prompt, and drift into prose when the kind of item
+    // and the JSON shape are only in the system prompt, so both are repeated here.
     const user = [
-      `Write ${ask} items.`,
+      `Write ${ask} items: ${spec.about}. Every item is ${spec.language}, ${spec.length}, one phrase.`,
       request ? `They must follow this request, and still differ from each other: ${request}` : "There is no request: choose a varied set yourself.",
       items.length ? `Already written, do not repeat: ${items.join(" | ")}` : "",
+      `JSON shape: {"items":["first item","second item"]}`,
     ].filter(Boolean).join("\n");
     let parsed;
     try {

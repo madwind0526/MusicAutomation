@@ -3588,3 +3588,184 @@ input[type="range"]::-webkit-slider-thumb {
   font-size: 10.5px;
   line-height: 1.55;
 }
+
+/* The settings of what a random song is drawn from: the season and the five lists. */
+.instruction-panel {
+  display: grid;
+  gap: 16px;
+}
+
+.instruction-panel code {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: #241f30;
+  color: var(--accent);
+  font: 11px var(--mono);
+}
+
+.instruction-block {
+  display: grid;
+  gap: 10px;
+  padding: 14px 15px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: #17141d;
+}
+
+.instruction-block > header {
+  display: grid;
+  gap: 4px;
+}
+
+.instruction-block h3 {
+  margin: 0;
+  font-size: 13px;
+}
+
+.instruction-block small,
+.instruction-note {
+  color: var(--faint);
+  font-size: 10.5px;
+  line-height: 1.55;
+}
+
+.instruction-block textarea {
+  width: 100%;
+  min-height: 56px;
+  padding: 9px 11px;
+  border: 1px solid #3b3547;
+  border-radius: var(--radius);
+  background: #1e1b25;
+  color: inherit;
+  font: inherit;
+  font-size: 11.5px;
+  line-height: 1.6;
+  resize: vertical;
+}
+
+.instruction-block textarea:focus,
+.instruction-controls input:focus,
+.season-months:focus {
+  outline: none;
+  border-color: #7654a8;
+}
+
+.instruction-controls {
+  display: flex;
+  align-items: flex-end;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.instruction-controls label {
+  display: grid;
+  gap: 5px;
+  color: var(--muted);
+  font-size: 10.5px;
+}
+
+.instruction-controls input,
+.season-months {
+  padding: 8px 10px;
+  border: 1px solid #3b3547;
+  border-radius: var(--radius);
+  background: #1e1b25;
+  color: inherit;
+  font-size: 11.5px;
+}
+
+.instruction-controls input[type="number"] {
+  width: 84px;
+}
+
+.instruction-file {
+  flex: 1 1 200px;
+}
+
+.instruction-file input {
+  width: 100%;
+}
+
+.instruction-message {
+  margin: 0;
+  color: var(--green);
+  font-size: 11px;
+}
+
+.instruction-message.error {
+  color: var(--red);
+}
+
+.instruction-block details summary {
+  color: var(--muted);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.instruction-items {
+  display: grid;
+  gap: 3px;
+  max-height: 260px;
+  margin: 8px 0 0;
+  padding: 10px 12px 10px 30px;
+  overflow-y: auto;
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius);
+  background: #120f18;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.55;
+}
+
+.season-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.season-cell {
+  display: grid;
+  gap: 7px;
+  padding: 10px 11px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: #1b1822;
+}
+
+.season-cell.now {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.season-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.season-check em {
+  margin-left: auto;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--ink);
+  font-size: 9.5px;
+  font-style: normal;
+  font-weight: 700;
+}
+
+.season-months {
+  width: 100%;
+  text-align: center;
+}
+
+.season-months:disabled {
+  opacity: 0.5;
+}
+
+@media (max-width: 760px) {
+  .season-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

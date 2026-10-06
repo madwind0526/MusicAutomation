@@ -789,7 +789,9 @@ test("목록 항목은 요청한 개수만큼, 요청 문구를 따라 만든다
 
   assert.deepEqual(result.items, ["가을 저녁의 이별", "낙엽 길을 걷는 혼자", "첫서리 내린 아침의 안부"]);
   assert.equal(result.shortBy, 0);
-  assert.match(client.asked[0].user, /Write 3 items\./);
+  assert.match(client.asked[0].user, /Write 3 items: /);
+  assert.match(client.asked[0].user, /JSON shape: \{"items"/, "JSON 형식은 사용자 프롬프트에도 넣는다");
+  assert.match(client.asked[0].user, /Every item is Korean/);
   assert.match(client.asked[0].user, /가을에 어울리는 감성적인 노래/);
   assert.match(client.asked[0].system, /Every item is Korean/);
 });

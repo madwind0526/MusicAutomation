@@ -37,6 +37,8 @@ export interface SongTranslation {
 export interface PreparedSong {
   direction: string;
   directionPicked: boolean;
+  /** What the instruction lists gave this song; null when the old phrase pool was used. */
+  picks: SongPicks | null;
   title: string;
   lyrics: string;
   mode: SongMode;
@@ -79,6 +81,8 @@ export interface QueueSongRequest {
   count: number;
   /** True when the app picked the topic itself: every song after the first then gets a fresh random topic. */
   randomDirection?: boolean;
+  /** The choices the lists gave the song on screen, so the songs after it are drawn the same way. */
+  picks?: SongPicks | null;
 }
 
 export interface QueuedSong {
@@ -160,6 +164,78 @@ export interface SystemStats {
   activity?: { music: boolean; image: boolean; detail?: string };
 }
 
+/** The lists a song is drawn from: what it is about, who sings, how it feels, its genre and the look of its album. */
+export type InstructionKind = "style" | "vocal" | "mood" | "genre" | "album";
+export const INSTRUCTION_KINDS: readonly InstructionKind[] = ["style", "vocal", "mood", "genre", "album"];
+export const INSTRUCTION_LABELS: Record<InstructionKind, string> = {
+  style: "노래 스타일",
+  vocal: "보컬",
+  mood: "분위기",
+  genre: "장르",
+  album: "앨범 화풍",
+};
+
+export type Season = "spring" | "summer" | "autumn" | "winter";
+export const SEASONS: readonly Season[] = ["spring", "summer", "autumn", "winter"];
+export const SEASON_LABELS: Record<Season, string> = { spring: "봄", summer: "여름", autumn: "가을", winter: "겨울" };
+
+export interface InstructionItemSettings {
+  /** The markdown file in the instruction folder. */
+  file: string;
+  /** What was last asked for when the list was written; empty means the model chose. */
+  text: string;
+  count: number;
+}
+
+export interface InstructionSettings {
+  /** Auto: the season follows today's month. Otherwise the checked seasons are the choices. */
+  seasonAuto: boolean;
+  seasons: Record<Season, boolean>;
+  /** The months of each season, e.g. "4-5" or "12-3" (December to March). */
+  seasonMonths: Record<Season, string>;
+  items: Record<InstructionKind, InstructionItemSettings>;
+}
+
+export const DEFAULT_INSTRUCTION_SETTINGS: InstructionSettings = {
+  seasonAuto: true,
+  seasons: { spring: false, summer: false, autumn: false, winter: false },
+  seasonMonths: { spring: "4-5", summer: "6-8", autumn: "9-11", winter: "12-3" },
+  items: {
+    style: { file: "style.md", text: "", count: 20 },
+    vocal: { file: "vocal.md", text: "", count: 20 },
+    mood: { file: "mood.md", text: "", count: 20 },
+    genre: { file: "genre.md", text: "", count: 20 },
+    album: { file: "album.md", text: "", count: 30 },
+  },
+};
+
+export interface InstructionStatus {
+  directory: string;
+  kinds: { kind: InstructionKind; label: string; file: string; count: number; preview: string[] }[];
+  today: { month: number; autoSeason: Season | null; autoSeasonLabel: string };
+}
+
+export interface InstructionGenerateResult {
+  kind: InstructionKind;
+  file: string;
+  count: number;
+  requested: number;
+  shortBy: number;
+  items: string[];
+}
+
+/** What the lists gave one song; sent back to the server with the queue request. */
+export interface SongPicks {
+  style?: string;
+  vocal?: string;
+  mood?: string;
+  genre?: string;
+  album?: string;
+  season?: string;
+  seasonLabel?: string;
+  seasonSource?: string | null;
+}
+
 export interface AppSettings {
   songyueApiUrl: string;
   llmProvider: LlmProviderId;
@@ -179,6 +255,8 @@ export interface AppSettings {
   outputRoot: string;
   /** SongYUE2 names of the LoRAs an instrumental song can use; the first is the default choice. The strength is picked per run. */
   instrumentalLoras: string[];
+  /** The season and the style, vocal, mood, genre and album lists a random song is drawn from. */
+  instruction: InstructionSettings;
 }
 
 export type AfterUploadAction = "keep" | "move" | "delete";

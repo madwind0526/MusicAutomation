@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Check, ChevronDown, FileAudio, FolderOpen, LoaderCircle, RefreshCw, Shuffle, Sparkles, WandSparkles } from "lucide-react";
 import { api } from "../api";
-import type { AppSettings, GenerationJob, OutputFormat, SongLanguage, SongMode, SongTranslation, StyleOption } from "../types";
+import type { AppSettings, GenerationJob, OutputFormat, SongLanguage, SongMode, SongPicks, SongTranslation, StyleOption } from "../types";
 import { LANGUAGE_LABELS, SONG_LANGUAGES } from "../types";
 import { Toggle } from "../components/Toggle";
 import { pickFolder } from "../lib/filePicker";
@@ -13,6 +13,20 @@ const exampleStyles: StyleOption[] = [
 const sampleLyrics = `[Verse 1]\n낯선 새벽 끝에 번지는 불빛\n조용히 마음을 깨우는 노래\n\n[Pre-Chorus]\n멀리 돌아온 시간 너머로\n우리의 계절이 다시 피어나\n\n[Chorus]\n별빛을 따라 너에게 갈게\n흐려진 꿈도 선명해지게\n오늘의 마음을 멜로디에 담아\n다시 시작해, 너와 나`;
 
 const sampleInstrumental = `보컬 없이 기타와 신스가 중심이 됩니다.\n\n[Intro] 아르페지오 기타 아웃트로\n[Verse] 클린 기타와 딥 신스 패드\n[Chorus] 일렉트릭 기타 리드, 드럼 인\n[Outro] 페이드 아웃`;
+
+const shorten = (text: string, length = 26) => (text.length > length ? `${text.slice(0, length)}…` : text);
+
+/** What the lists gave a song, in one line, so the user can see what the random draw chose. */
+function picksText(picks: SongPicks) {
+  return [
+    picks.style && `스타일 ${shorten(picks.style)}`,
+    picks.vocal && `보컬 ${shorten(picks.vocal)}`,
+    picks.mood && `분위기 ${shorten(picks.mood)}`,
+    picks.genre && `장르 ${shorten(picks.genre)}`,
+    picks.seasonLabel && `계절 ${picks.seasonLabel}`,
+    picks.album && `화풍 ${shorten(picks.album, 32)}`,
+  ].filter(Boolean).join(" · ");
+}
 
 /** A batch can skip a whole song or just one of its tracks, so the message names whichever applies. */
 function skippedText(items: { song?: number; language?: SongLanguage; error: string }[]) {
@@ -50,6 +64,8 @@ interface SongForm {
   mode: SongMode;
   /** The topic was picked by the app rather than typed. */
   directionPicked?: boolean;
+  /** What the instruction lists gave this song (style, vocal, mood, genre, season, album look). */
+  picks?: SongPicks | null;
 }
 
 export function CreatePage({ settings, onJobsCreated, onOpenSettings }: CreatePageProps) {
@@ -170,6 +186,7 @@ export function CreatePage({ settings, onJobsCreated, onOpenSettings }: CreatePa
         translations: result.translations,
         mode: result.mode,
         directionPicked: result.directionPicked,
+        picks: result.picks,
       };
       setDirection(form.direction);
       setTitle(form.title);
@@ -182,6 +199,7 @@ export function CreatePage({ settings, onJobsCreated, onOpenSettings }: CreatePa
       const failed = skippedText(result.skipped);
       setMessage([
         result.directionPicked ? "주제를 골랐습니다." : "방향대로 준비했습니다.",
+        result.picks ? `선택: ${picksText(result.picks)}` : "",
         failed ? `실패: ${failed}` : "",
       ].filter(Boolean).join(" "));
       // Preparing only took the first request; generation and upload run from here without a
@@ -234,6 +252,7 @@ export function CreatePage({ settings, onJobsCreated, onOpenSettings }: CreatePa
         outputRoot,
         count,
         randomDirection: form.directionPicked === true,
+        picks: form.picks ?? undefined,
         upload: uploadAfter,
       });
       // Remembered only once the songs are really queued, so it is the value that was last used.

@@ -9,6 +9,7 @@ import { QueuePage } from "./pages/QueuePage";
 import { SettingsPage } from "./pages/SettingsPage";
 import { api } from "./api";
 import type { AppSettings, GenerationJob, HealthStatus, LibrarySong, PageId, SongLanguage, SystemStats } from "./types";
+import { DEFAULT_INSTRUCTION_SETTINGS } from "./types";
 
 const defaultSettings: AppSettings = {
   songyueApiUrl: "http://127.0.0.1:4311",
@@ -25,6 +26,7 @@ const defaultSettings: AppSettings = {
   youtubeNotifySubscribers: false,
   outputRoot: "",
   instrumentalLoras: [],
+  instruction: DEFAULT_INSTRUCTION_SETTINGS,
 };
 
 const titles: Record<PageId, string> = { create: "새 음악 만들기", queue: "작업 현황", library: "음악 보관함", settings: "설정" };

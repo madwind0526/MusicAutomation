@@ -6,6 +6,8 @@
 
 ## 한눈에 보기
 
+- **노래 구성 목록(Instruction)**: 설정에서 계절(자동/월 범위)과 스타일·보컬·분위기·장르·앨범 화풍 5개 목록을 `instruction/*.md`로 관리하고 Generate로 LLM이 채운다. 곡은 이 목록에서 날짜·시각 시드의 난수로 하나씩 뽑아 만든다. 테스트 283개 통과, 설정 화면과 Generate(LLM 실제 호출, 3개 생성)는 브라우저에서 확인했고 실제 곡 end-to-end는 아직이다.
+
 - 테스트 243개 통과, `typecheck`/`build` 정상. 브랜치 `master`, 원격 `origin` = https://github.com/madwind0526/MusicAutomation
 - 트랙 5종(한국어·영어·일본어·중국어·악기만). 5개 모두 기본으로 체크된다.
 - YouTube 채널 5개 연결(한국어 EndlessWhisper, 영어 WindyDays, 일본어 UnspokenWord, 중국어 Something Shining, 악기만 UnspokenEchoes). 이 앱이 올린 영상 54건이 `data/runtime/uploads.json`에 기록되어 있다(한국어 19, 영어 9, 일본어 9, 중국어 8, 악기만 9).

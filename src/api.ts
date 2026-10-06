@@ -9,7 +9,7 @@ import type {
   QueuedSong,
   QueueSongRequest,
   SongLanguage,
-  StyleOption, HealthStatus, SystemStats } from "./types";
+  StyleOption, HealthStatus, SystemStats, InstructionGenerateResult, InstructionKind, InstructionSettings, InstructionStatus } from "./types";
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`/api${path}`, {
@@ -34,6 +34,11 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 export const api = {
   health: () => request<HealthStatus>("/health"),
   getSystemStats: () => request<SystemStats | { unavailable: true }>("/system/stats"),
+  getInstruction: () => request<InstructionStatus>("/instruction"),
+  getInstructionItems: (kind: InstructionKind) => request<{ kind: InstructionKind; items: string[] }>(`/instruction/${kind}/items`),
+  // The page sends its instruction form as it stands, so what was typed in the other lists is saved along with this one.
+  generateInstruction: (kind: InstructionKind, body: { text: string; count: number; file: string; instruction: InstructionSettings }) =>
+    request<InstructionGenerateResult>(`/instruction/${kind}/generate`, { method: "POST", body: JSON.stringify(body) }),
   getAdapters: () => request<{ adapters: { name: string; displayName: string; stage: string }[]; unavailable?: boolean }>("/songyue/adapters"),
   generateLyrics: (direction: string, mode: string) =>
     request<{ lyrics: string; title: string; styles: StyleOption[] }>("/lyrics/generate", {

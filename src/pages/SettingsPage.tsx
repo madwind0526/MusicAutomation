@@ -4,6 +4,7 @@ import { api } from "../api";
 import type { AfterUploadAction, AppSettings, LlmProviderId, LlmStatus, SongLanguage } from "../types";
 import { LANGUAGE_LABELS, SONG_LANGUAGES } from "../types";
 import { pickFolder } from "../lib/filePicker";
+import { InstructionPanel } from "../components/InstructionPanel";
 
 interface SettingsPageProps {
   settings: AppSettings;
@@ -56,9 +57,12 @@ export function SettingsPage({ settings, onChange }: SettingsPageProps) {
 
   useEffect(() => {
     if (lastServerSettings.current === settings) return;
-    const serverChanged = JSON.stringify(lastServerSettings.current) !== JSON.stringify(settings);
+    const previous = lastServerSettings.current;
     lastServerSettings.current = settings;
-    if (serverChanged) setDraft(settings);
+    // Only the parts that changed on the server replace the form: a list that was just written changes the
+    // instruction part, and that must not throw away what is being typed in the LLM or YouTube fields.
+    const changed = (Object.keys(settings) as (keyof AppSettings)[]).filter((key) => JSON.stringify(previous[key]) !== JSON.stringify(settings[key]));
+    if (changed.length) setDraft((current) => ({ ...current, ...Object.fromEntries(changed.map((key) => [key, settings[key]])) }));
   }, [settings]);
 
   useEffect(() => {
@@ -156,6 +160,7 @@ export function SettingsPage({ settings, onChange }: SettingsPageProps) {
       <datalist id="installed-loras">{(installedLoras ?? []).map((name) => <option key={name} value={name}>{installedLabels[name]}</option>)}</datalist>
       <div className="lora-actions"><button type="button" className="soft-button" onClick={addLora}><Plus /> LoRA 추가</button><small>{installedLoras === null ? "SongYUE2에 연결할 수 없어 설치된 LoRA 목록을 확인하지 못했습니다." : `SongYUE2에 설치된 LoRA ${installedLoras.length}개 · 이름 칸을 누르면 목록이 나옵니다.`}</small></div>
     </section>
+    <InstructionPanel value={draft.instruction} onChange={(update) => setDraft((current) => ({ ...current, instruction: update(current.instruction) }))} />
     <div className="settings-actions">{message && <p className="form-message">{message}</p>}<button className="primary-button" type="submit"><Save /> 설정 저장</button></div>
   </form></section>;
 }

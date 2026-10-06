@@ -17,7 +17,7 @@ import { allocateOutputPath, defaultOutputRoot, fileDateStamp } from "./songyue/
 import { writeSongSidecars } from "./songyue/sidecar.mjs";
 import { createFallbackLlmClient, generateInstructionItems, generateLyricsAndStyles, generateStylesForLyrics } from "./services/llm.mjs";
 import { prepareSong, queueSong } from "./services/auto-song.mjs";
-import { DEFAULT_GENRES, INSTRUCTION_KINDS, INSTRUCTION_META, createInstructionService, safeInstructionFileName } from "./services/instruction.mjs";
+import { DEFAULT_GENRES, INSTRUCTION_KINDS, INSTRUCTION_META, createInstructionService, normalizeInstructionSettings, safeInstructionFileName } from "./services/instruction.mjs";
 import { readArtStyles } from "./services/art-style.mjs";
 import { CLI_PROVIDERS, isCommandInstalled } from "./services/llm-cli.mjs";
 import { ACCOUNT_ROLES, SettingsService, accountForRole } from "./services/settings.mjs";
@@ -517,7 +517,9 @@ async function handleInstructionItems(kind, response) {
 }
 
 // Writes one list with the LLM from the request text and count, saves it in the file the user named, and remembers the
-// file name, the text and the count in the settings so the page shows them again.
+// file name, the text and the count in the settings so the page shows them again. The page also sends the instruction
+// part of its form as it stands, so what was typed in the other lists but not saved yet is not lost when the settings
+// are read back.
 async function handleInstructionGenerate(kind, request, response) {
   instructionKind(kind);
   const body = await readJsonBody(request);
@@ -527,6 +529,7 @@ async function handleInstructionGenerate(kind, request, response) {
   const count = Math.min(100, Math.max(1, Math.floor(Number(body.count)) || INSTRUCTION_META[kind].count));
   const result = await generateInstructionItems({ kind, text, count }, llmClientFor(settings));
   const saved = await instructionService.write(kind, result.items, file);
+  settings.instruction = normalizeInstructionSettings(body.instruction ?? settings.instruction);
   settings.instruction.items[kind] = { file: saved, text, count };
   await settingsService.save(settings);
   sendJson(response, 200, { kind, file: saved, count: result.items.length, requested: result.requested, shortBy: result.shortBy, items: result.items });

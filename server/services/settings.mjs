@@ -113,6 +113,9 @@ export function normalizeSettings(input = {}) {
       role,
       label: cleanString(item.label, `YouTube 계정 ${index + 1}`),
       channelId: cleanString(item.channelId),
+      // The playlist every video of this channel is added to after it is uploaded; empty means none.
+      playlistId: cleanString(item.playlistId),
+      playlistTitle: cleanString(item.playlistTitle),
       clientIdEnv: cleanString(item.clientIdEnv),
       clientSecretEnv: cleanString(item.clientSecretEnv),
       refreshTokenEnv: cleanString(item.refreshTokenEnv)

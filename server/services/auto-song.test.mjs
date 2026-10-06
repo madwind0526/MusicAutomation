@@ -725,7 +725,7 @@ test("큐에 넣을 때 첫 곡의 앨범 화풍은 화면에서 온 구성이�
   assert.ok(client.log.filter((entry) => entry.system.includes("music producer")).every((entry) => /The genre is fixed: bossa nova/.test(entry.system)), "새로 뽑은 장르로 스타일을 만든다");
 });
 
-test("한 곡의 트랙들은 같은 앨범 화풍을 공유하고 연주곡 트랙도 뽑힌 장르를 쓴다", async () => {
+test("한 곡의 트랙들은 같은 앨범 화풍을 공유하고 연주곡 트랙은 뽑힌 장르에 묶이지 않는다", async () => {
   const client = singleStyleClient(scriptedClient({ startAt: 1, translations: { en: { title: "4 AM", lyrics: EN_LYRICS } } }));
   const jobManager = stubJobManager();
   await queueSong({ ...QUEUE, direction: "방향", picks: PICKS_AUTUMN, languages: ["ko", "en", "inst"], translations: [{ language: "en", title: "4 AM", lyrics: EN_LYRICS, style: STYLE.prompt }] }, { client, jobManager, instruction: stubInstruction([PICKS_SECOND]) });
@@ -734,7 +734,8 @@ test("한 곡의 트랙들은 같은 앨범 화풍을 공유하고 연주곡 트
   assert.equal(new Set(covers).size, 1);
   assert.equal(covers[0].artStyle, PICKS_AUTUMN.album);
   const instrumentalStyle = client.log.find((entry) => entry.system.includes("instrumental pieces"));
-  assert.match(instrumentalStyle.system, /The genre is fixed: soul ballad/);
+  assert.doesNotMatch(instrumentalStyle.system, /The genre is fixed/, "연주곡은 장르를 스스로 고른다");
+  assert.match(instrumentalStyle.system, /never give the same genre twice/);
 });
 
 test("브라우저가 보낸 구성은 알려진 글자 항목만 받고 길이를 줄인다", async () => {

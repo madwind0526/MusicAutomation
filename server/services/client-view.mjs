@@ -33,6 +33,8 @@ export function toClientSettings(settings, env = process.env) {
       name: account.label,
       channelName: account.channelTitle || account.label,
       channelId: account.channelId,
+      playlistId: account.playlistId ?? "",
+      playlistTitle: account.playlistTitle ?? "",
       connected: Boolean(account.hasOAuthCredentials ?? (account.clientId && account.refreshToken)),
     })),
     youtubePrivacyStatus: settings.youtube.privacyStatus,
@@ -73,6 +75,8 @@ export function fromClientSettings(input = {}) {
         role: account.role,
         label: trimOrEmpty(account.channelName) || trimOrEmpty(account.name) || account.id,
         channelId: trimOrEmpty(account.channelId),
+        playlistId: trimOrEmpty(account.playlistId),
+        playlistTitle: trimOrEmpty(account.playlistTitle),
       })),
     },
   };

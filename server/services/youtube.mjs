@@ -4,6 +4,8 @@ import { SongYueError } from "../songyue/errors.mjs";
 
 const TOKEN_URL = "https://oauth2.googleapis.com/token";
 const UPLOAD_URL = "https://www.googleapis.com/upload/youtube/v3/videos";
+const PLAYLISTS_URL = "https://www.googleapis.com/youtube/v3/playlists";
+const PLAYLIST_ITEMS_URL = "https://www.googleapis.com/youtube/v3/playlistItems";
 
 // Every failure in this module is something the user can act on (a revoked token, a quota limit,
 // a rejected file), so each one is raised as a SongYueError with its own code. toPublicError only
@@ -56,6 +58,62 @@ export class YouTubeUploader {
       });
     }
     return payload.access_token;
+  }
+
+  // A token linked before playlists were supported has no permission for them; the user has to link the channel again.
+  async playlistError(response, label) {
+    const text = await response.text().catch(() => "");
+    if (response.status === 403 && /insufficient|scope/i.test(text)) {
+      throw new SongYueError(`${label}에 실패했습니다: 재생목록 권한이 없습니다. 설정에서 이 채널을 다시 연결해 주세요.`, {
+        code: "YOUTUBE_PLAYLIST_SCOPE_MISSING",
+        status: 403,
+      });
+    }
+    throw new SongYueError(`${label}에 실패했습니다 (${response.status}): ${text.slice(0, 300)}`, { code: "YOUTUBE_PLAYLIST_FAILED", status: 502 });
+  }
+
+  /** The playlists of the linked channel, newest first, for the settings page to choose from. */
+  async listPlaylists({ account }) {
+    const accessToken = await this.refreshAccessToken(account);
+    const playlists = [];
+    let pageToken = "";
+    do {
+      const query = new URLSearchParams({ part: "snippet,contentDetails", mine: "true", maxResults: "50" });
+      if (pageToken) query.set("pageToken", pageToken);
+      const response = await this.fetchImpl(`${PLAYLISTS_URL}?${query}`, { headers: { Authorization: `Bearer ${accessToken}` } });
+      if (!response.ok) await this.playlistError(response, "재생목록 조회");
+      const payload = await response.json();
+      for (const item of payload.items ?? []) {
+        if (item?.id) playlists.push({ id: item.id, title: item.snippet?.title ?? item.id, count: item.contentDetails?.itemCount ?? 0 });
+      }
+      pageToken = payload.nextPageToken ?? "";
+    } while (pageToken && playlists.length < 200);
+    return playlists;
+  }
+
+  async addToPlaylist({ account, videoId, playlistId }) {
+    const accessToken = await this.refreshAccessToken(account);
+    const response = await this.fetchImpl(`${PLAYLIST_ITEMS_URL}?part=snippet`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${accessToken}`, "Content-Type": "application/json; charset=UTF-8" },
+      body: JSON.stringify({ snippet: { playlistId, resourceId: { kind: "youtube#video", videoId } } }),
+    });
+    if (!response.ok) await this.playlistError(response, "재생목록에 추가");
+    return response.json();
+  }
+
+  /**
+   * Puts an uploaded video in the playlist chosen for the channel. The video is already public by now, so a failure
+   * here must not fail the upload: it comes back as a message the caller shows and keeps going.
+   */
+  async addUploadedToPlaylist({ account, videoId }) {
+    if (!account?.playlistId || !videoId) return { added: false, error: "" };
+    try {
+      await this.addToPlaylist({ account, videoId, playlistId: account.playlistId });
+      return { added: true, error: "" };
+    } catch (error) {
+      return { added: false, error: error instanceof Error ? error.message : String(error) };
+    }
   }
 
   async uploadFile({ account, filePath, title, description = "", tags = [], privacyStatus = "private", categoryId = "10", aiDisclosure = true, notifySubscribers = false }) {

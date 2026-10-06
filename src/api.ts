@@ -9,7 +9,7 @@ import type {
   QueuedSong,
   QueueSongRequest,
   SongLanguage,
-  StyleOption, HealthStatus, SystemStats, InstructionGenerateResult, InstructionKind, InstructionSettings, InstructionStatus } from "./types";
+  StyleOption, HealthStatus, SystemStats, InstructionGenerateResult, InstructionKind, InstructionSettings, InstructionStatus, YoutubePlaylist } from "./types";
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`/api${path}`, {
@@ -85,6 +85,8 @@ export const api = {
   getSettings: () => request<AppSettings>("/settings"),
   saveSettings: (settings: AppSettings) =>
     request<AppSettings>("/settings", { method: "PUT", body: JSON.stringify(settings) }),
+  getYoutubePlaylists: (accountId: string) =>
+    request<{ playlists: YoutubePlaylist[] }>(`/youtube/playlists?accountId=${encodeURIComponent(accountId)}`),
   connectYoutube: (role: SongLanguage) =>
     request<{ authorizationUrl: string }>("/youtube/authorize", { method: "POST", body: JSON.stringify({ role }) }),
   removeYoutube: (accountId: string) => request<AppSettings>(`/youtube/accounts/${accountId}`, { method: "DELETE" }),

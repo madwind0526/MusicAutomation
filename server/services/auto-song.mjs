@@ -87,7 +87,7 @@ export async function prepareSong(input = {}, { client, onStep, instruction } = 
   }
 
   report("lyrics", mode === "instrumental" ? "연주곡 구성을 만드는 중" : "가사를 만드는 중");
-  const source = await generateLyricsAndStyles({ direction, mode, ...genreOptions(picks) }, client);
+  const source = await generateLyricsAndStyles({ direction, mode, ...(mode === "instrumental" ? {} : genreOptions(picks)) }, client);
   report("styles", "스타일을 만드는 중");
 
   const selectedStyleIndex = pickStyleIndex(source.styles.length);
@@ -254,7 +254,7 @@ export async function queueSong(input = {}, { client, jobManager, onStep, instru
 async function writeSongText({ direction, mode, index, form, report, client, picks }) {
   if (index === 0) return { title: form.title, lyrics: form.lyrics, baseStyle: form.baseStyle };
   report("lyrics", mode === "instrumental" ? `${index + 1}번째 연주곡 구성을 만드는 중` : `${index + 1}번째 가사를 만드는 중`);
-  const written = await generateLyricsAndStyles({ direction, mode, ...genreOptions(picks) }, client);
+  const written = await generateLyricsAndStyles({ direction, mode, ...(mode === "instrumental" ? {} : genreOptions(picks)) }, client);
   const style = pickStylePrompt(written.styles);
   const incomplete = !String(written.title ?? "").trim() || !style || (mode === "melody" && !String(written.lyrics ?? "").trim());
   if (incomplete) throw new SongYueError("가사나 스타일을 만들지 못했습니다.", { code: "TEXT_INCOMPLETE", status: 502 });
@@ -268,7 +268,9 @@ async function writeSongText({ direction, mode, index, form, report, client, pic
  */
 async function buildExtraTrack({ language, direction, title, lyrics, baseStyle, picks }, client) {
   if (language === "inst") {
-    const instrumental = await generateLyricsAndStyles({ direction, mode: "instrumental", ...genreOptions(picks) }, client);
+    // The picked genre belongs to the sung song. An instrumental in the same genre kept one repeating figure
+    // (a Celtic 6/8 pulse), so the instrumental chooses its own genre from the scene and the feeling.
+    const instrumental = await generateLyricsAndStyles({ direction, mode: "instrumental" }, client);
     return {
       language,
       title: instrumental.title,

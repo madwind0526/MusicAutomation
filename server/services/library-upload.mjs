@@ -73,6 +73,8 @@ export async function uploadLibrarySong({ song, settings, uploader, registry, ap
     notifySubscribers: settings.youtube.notifySubscribers,
   });
   if (!video?.id) throw refuse("YouTube가 영상 번호를 돌려주지 않았습니다.", "YOUTUBE_NO_VIDEO_ID", 502);
+  // A playlist that cannot be reached only costs the playlist entry; the upload itself already succeeded.
+  const playlist = (await uploader.addUploadedToPlaylist?.({ account, videoId: video.id })) ?? { error: "" };
 
   const info = {
     videoId: video.id,
@@ -88,5 +90,5 @@ export async function uploadLibrarySong({ song, settings, uploader, registry, ap
 
   const local = { path: song.path, folder: song.root };
   await applyMove(local, { ...settings.youtube, title: song.title });
-  return { ...info, track, localState: local.localState ?? "kept", localError: local.localError ?? "", path: local.path };
+  return { ...info, track, playlistError: playlist.error, localState: local.localState ?? "kept", localError: local.localError ?? "", path: local.path };
 }

@@ -3,16 +3,18 @@ import { SongYueError } from "../songyue/errors.mjs";
 const AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth";
 const TOKEN_URL = "https://oauth2.googleapis.com/token";
 const CHANNEL_URL = "https://www.googleapis.com/youtube/v3/channels";
-// Exactly two scopes, both read/upload only - no analytics, subscriber or comment access.
+// Three scopes - no analytics, subscriber or comment access.
 //   youtube.upload   - the resumable upload itself
 //   youtube.readonly - channels.list?mine=true rejects an upload-only token with
 //                      "insufficient authentication scopes"
+//   youtube.force-ssl - adding an uploaded video to a playlist (playlistItems.insert) and listing the playlists
 // There is deliberately no broader scope: channels.list?mine=true returns the primary channel of
 // the signed-in identity and nothing else (it cannot enumerate brand accounts), so reading a brand
 // channel relies on the operator picking that channel on Google's account chooser before approving.
 const UPLOAD_SCOPE = "https://www.googleapis.com/auth/youtube.upload";
 const CHANNEL_SCOPE = "https://www.googleapis.com/auth/youtube.readonly";
-const REQUESTED_SCOPES = [UPLOAD_SCOPE, CHANNEL_SCOPE].join(" ");
+const PLAYLIST_SCOPE = "https://www.googleapis.com/auth/youtube.force-ssl";
+const REQUESTED_SCOPES = [UPLOAD_SCOPE, CHANNEL_SCOPE, PLAYLIST_SCOPE].join(" ");
 
 function oauthError(label) {
   return (response, body) => {

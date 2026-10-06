@@ -137,7 +137,16 @@ export interface YoutubeAccount {
   name: string;
   channelName: string;
   channelId: string;
+  /** The playlist every video uploaded to this channel is added to; empty means none. */
+  playlistId: string;
+  playlistTitle: string;
   connected: boolean;
+}
+
+export interface YoutubePlaylist {
+  id: string;
+  title: string;
+  count: number;
 }
 
 /** An instrumental ("악기만") LoRA: SongYUE2 installed name and the strength to apply (0-2). */

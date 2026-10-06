@@ -181,6 +181,8 @@ async function uploadSong(result, job, _index, options = {}) {
   });
   // Only a video that really reached YouTube may be moved or deleted from this machine.
   if (video.id) {
+    const playlist = await youTubeUploader.addUploadedToPlaylist({ account, videoId: video.id });
+    if (playlist.error) console.warn(`[upload] ${account.label}: ${playlist.error}`);
     await uploadRegistry.record(result.stem, {
       videoId: video.id,
       url: `https://www.youtube.com/watch?v=${video.id}`,
@@ -197,6 +199,7 @@ async function uploadSong(result, job, _index, options = {}) {
     accountLabel: account.label,
     videoId: video.id ?? null,
     url: video.id ? `https://www.youtube.com/watch?v=${video.id}` : null,
+    playlistError: playlist?.error ?? "",
   };
 }
 
@@ -758,6 +761,14 @@ function nextYoutubeAccountId(settings) {
   return `youtube-${index}`;
 }
 
+// The playlists of one linked channel, for the settings page to choose from.
+async function handleYoutubePlaylists(url, response) {
+  const settings = await settingsService.load();
+  const account = settings.youtube.accounts.find((item) => item.id === url.searchParams.get("accountId"));
+  if (!account) throw new SongYueError("연결된 채널을 찾지 못했습니다.", { code: "INVALID_REQUEST", status: 404 });
+  sendJson(response, 200, { playlists: await youTubeUploader.listPlaylists({ account }) });
+}
+
 async function handleAuthorize(request, response) {
   const body = await readJsonBody(request);
   if (!ACCOUNT_ROLES.includes(body.role)) {
@@ -899,6 +910,7 @@ const server = createServer(async (request, response) => {
     if (pathname === "/api/settings" && method === "GET") return await handleGetSettings(response);
     if (pathname === "/api/settings" && method === "PUT") return await handleSaveSettings(request, response);
     if (pathname === "/api/youtube/authorize" && method === "POST") return await handleAuthorize(request, response);
+    if (pathname === "/api/youtube/playlists" && method === "GET") return await handleYoutubePlaylists(url, response);
     if (pathname === "/api/youtube/oauth/callback") return await handleOauthCallback(url, response);
     if (/^\/api\/youtube\/accounts\/[^/]+$/.test(pathname) && method === "DELETE") {
       return await handleDeleteAccount(url, response);

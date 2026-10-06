@@ -666,6 +666,7 @@ test("연주곡 스타일은 라벨 없는 한 줄 태그이고 예시가 안내
   assert.match(system, /no labels \(no "Style:"/i);
   assert.match(system, /A slow pace is welcome/);
   assert.doesNotMatch(system, /85 and 130 BPM/, "이전의 템포 강제 규칙은 없다");
+  assert.match(system, /never lock one pattern for the whole piece/, "한 가지 반주 패턴을 끝까지 반복하지 않게 한다");
 });
 
 test("번역 결과가 비어 있으면 다시 요청하고, 계속 비어 있으면 비어 있다는 오류로 알린다", async () => {

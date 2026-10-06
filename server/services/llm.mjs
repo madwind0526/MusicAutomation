@@ -270,11 +270,24 @@ export const STYLE_FORMAT_EXTRA_EXAMPLES = Object.freeze([
 // options is a count change, not a data model rewrite.
 export const STYLE_COUNT = 5;
 
-const STYLE_SYSTEM_PROMPT = `You are a music producer who writes SongYUE2 style prompts.
+/**
+ * The first rule of a style prompt. Without a genre it asks for STYLE_COUNT alternatives that differ in genre; with a
+ * genre (chosen from the instruction lists) the genre is fixed and only the arrangement follows from the song.
+ */
+function styleCountRule({ count, genre, subject }) {
+  if (genre) {
+    return `- Put exactly ${count} style${count === 1 ? "" : "s"} in "styles". The genre is fixed: ${genre}. Write ${count === 1 ? "the style" : "every style"} in this genre, name it in the "genre" field and in the first clause; the instruments, tempo and arrangement follow from the genre and from the ${subject}.`;
+  }
+  if (count === 1) return `- Put exactly 1 style in "styles": the best fit for the ${subject}.`;
+  return `- Put exactly ${count} styles in "styles". They are alternatives for the same ${subject}, so they must differ from each other in genre, tempo and instrumentation - never give the same genre twice.`;
+}
+
+function buildStyleSystemPrompt({ count = STYLE_COUNT, genre = "" } = {}) {
+  return `You are a music producer who writes SongYUE2 style prompts.
 Answer with one JSON object only, no commentary and no code fence.
 
 Rules:
-- Put exactly ${STYLE_COUNT} styles in "styles". They are alternatives for the same lyrics, so they must differ from each other in genre, tempo and instrumentation - never give the same genre twice.
+${styleCountRule({ count, genre, subject: "lyrics" })}
 - Write "genre", "name" and "prompt" in English.
 - The voice is a real human singer, not a polished pop voice: raw, soulful, intimate and emotionally honest, with natural dynamics and heartfelt delivery. Keep whatever voice character the direction asks for (its gender, its range, its closeness), but describe it as emotional and expressive rather than cute, boyish, bright or glossy.
 - Keep the arrangement sparse and organic: two to four instruments that lead the song, minimal or soft percussion, and room for silence and space. No stacks of layered synth pads, no electronic pop production.
@@ -288,6 +301,7 @@ Rules:
 - These prompts are the reference for the structure, the length and the way the voice and the arrangement are described; choose the genre yourself:
   ${STYLE_FORMAT_EXAMPLE}
   ${STYLE_FORMAT_EXTRA_EXAMPLES.join("\n  ")}`;
+}
 
 /**
  * The four labels are the contract with SongYUE2, and a real run showed the model writing
@@ -319,9 +333,9 @@ function trimStylePrompt(prompt) {
   return `${(lastComma > head.length * 0.5 ? head.slice(0, lastComma) : head).trim()}.`;
 }
 
-function normalizeStyles(input) {
-  if (!Array.isArray(input) || input.length !== STYLE_COUNT) {
-    throw llmError(`LLM이 정확히 ${STYLE_COUNT}개의 스타일을 만들지 못했습니다.`, { code: "LLM_STYLE_COUNT_INVALID", status: 502 });
+function normalizeStyles(input, count = STYLE_COUNT) {
+  if (!Array.isArray(input) || input.length !== count) {
+    throw llmError(`LLM이 정확히 ${count}개의 스타일을 만들지 못했습니다.`, { code: "LLM_STYLE_COUNT_INVALID", status: 502 });
   }
   const styles = input.map((item, index) => ({
     id: String(item?.id || `style-${index + 1}`),
@@ -349,11 +363,12 @@ export const INSTRUMENTAL_STYLE_EXTRA_EXAMPLES = Object.freeze([
   "Neo-soul instrumental, medium laid-back groove, late-night warmth and intimate close recording, warm Rhodes electric piano, groovy bass, subtle clean guitar, relaxed drums",
 ]);
 
-const INSTRUMENTAL_STYLE_SYSTEM_PROMPT = `You are a music producer who writes SongYUE2 style prompts for instrumental pieces.
+function buildInstrumentalSystemPrompt({ count = STYLE_COUNT, genre = "" } = {}) {
+  return `You are a music producer who writes SongYUE2 style prompts for instrumental pieces.
 Answer with one JSON object only, no commentary and no code fence.
 
 Rules:
-- Put exactly ${STYLE_COUNT} styles in "styles". They are alternatives for the same arrangement, so they must differ from each other in genre, tempo and instrumentation - never give the same genre twice.
+${styleCountRule({ count, genre, subject: "arrangement" })}
 - Write "genre", "name" and "prompt" in English.
 - The prompt is ONE line of comma separated tags in this order: the genre, the pace in plain words (for example slow unhurried tempo, medium swaying tempo, lively tempo), the atmosphere together with the recording character (for example cinematic warmth and intimate close recording), and then four to six real instruments, each with a short sound word (warm piano sound, upright bass, soft brushed drums, gentle acoustic guitar).
 - Make the sound rich: a small band of real, warm instruments with a lead, chords or harmony, a bass part and a soft rhythm layer. Prefer acoustic and warm electric instruments to synth pads and electronic sounds. A slow pace is welcome when the instruments are full and warm.
@@ -363,21 +378,22 @@ Rules:
 - These prompts are the reference for the structure and the length; choose the genre and the instruments yourself:
   ${INSTRUMENTAL_STYLE_EXAMPLE}
   ${INSTRUMENTAL_STYLE_EXTRA_EXAMPLES.join("\n  ")}`;
+}
 
 const INSTRUMENTAL_VOCAL_WORDS = /\b(?:vocals?|vocalists?|voices?|singers?|singing|sing|sung|choir|choral|humming|hum|lyrics?|male|female|duet|a cappella)\b/i;
 
-async function createStyles({ direction, title, source, mode }, client) {
+async function createStyles({ direction, title, source, mode, genre = "", count = STYLE_COUNT }, client) {
   const instrumental = mode === "instrumental";
   const ask = (retryNote) =>
     client.complete(
-      instrumental ? INSTRUMENTAL_STYLE_SYSTEM_PROMPT : STYLE_SYSTEM_PROMPT,
-      `Create ${STYLE_COUNT} styles that suit the original direction and the ${instrumental ? "instrumental arrangement" : "lyrics"}. Each one is a different genre, tempo and instrumentation.
+      instrumental ? buildInstrumentalSystemPrompt({ count, genre }) : buildStyleSystemPrompt({ count, genre }),
+      `Create ${count} style${count === 1 ? "" : "s"} that suit the original direction and the ${instrumental ? "instrumental arrangement" : "lyrics"}.${genre ? ` The genre is ${genre}.` : " Each one is a different genre, tempo and instrumentation."}
 ${instrumental ? "The direction may describe a singer or a vocal sound because it was written for the sung versions of the song. Ignore every singer and vocal detail in it and use only its scene, feeling and instruments." : ""}
 Original direction: ${direction}
 Song title: ${title}
 ${instrumental ? "Instrumental arrangement" : "Lyrics"}:
 ${source}
-JSON shape: one object per style, exactly ${STYLE_COUNT} of them, each with the shape shown here: {"styles":[{"id":"style-1","genre":"English genre","name":"English style name","prompt":"${instrumental ? INSTRUMENTAL_STYLE_EXAMPLE : STYLE_FORMAT_EXAMPLE}"}]}
+JSON shape: one object per style, exactly ${count} of them, each with the shape shown here: {"styles":[{"id":"style-1","genre":"English genre","name":"English style name","prompt":"${instrumental ? INSTRUMENTAL_STYLE_EXAMPLE : STYLE_FORMAT_EXAMPLE}"}]}
 ${retryNote}`
     );
 
@@ -390,7 +406,7 @@ ${retryNote}`
   for (let attempt = 0; attempt < MAX_STYLE_ATTEMPTS; attempt += 1) {
     let parsed;
     try {
-      parsed = normalizeStyles(parseJsonObject(await ask(attempt === 0 ? "" : retryNote(best, lastError, attempt))).styles);
+      parsed = normalizeStyles(parseJsonObject(await ask(attempt === 0 ? "" : retryNote(best, lastError, attempt, count))).styles, count);
       // Now that several styles arrive at once, one model slip must not throw the whole set away: only
       // the style that names vocals is dropped, and the survivors still have to leave one behind.
       if (mode === "instrumental") {
@@ -417,20 +433,20 @@ function worstStyle(styles) {
   return styles.reduce((worst, style) => (style.prompt.length > worst.prompt.length ? style : worst));
 }
 
-function retryNote(best, lastError, attempt) {
+function retryNote(best, lastError, attempt, count = STYLE_COUNT) {
   if (lastError?.code === "LLM_STYLE_HAS_VOCALS") {
     return "Your style named vocals, a voice or a singer. This is an instrumental piece: describe only instruments and sound, and never use the words vocal, voice, singer, singing, choir, humming, male, female or duet - not even to say they are absent.";
   }
   const notices = [
     "",
-    `Your previous answer was rejected. Output the JSON object only, with exactly ${STYLE_COUNT} styles.`
+    `Your previous answer was rejected. Output the JSON object only, with exactly ${count} style${count === 1 ? "" : "s"}.`
   ];
   if (best) {
     // best holds a whole set, so the reported length is the one that actually broke the limit.
     const measured = worstStyle(best).prompt.length;
     notices.push(
       `Your longest style prompt was ${measured} characters, over the ${MAX_STYLE_PROMPT_CHARS} limit. ` +
-        `Rewrite all ${STYLE_COUNT} prompts under ${MAX_STYLE_PROMPT_CHARS} characters (about ${Math.round(MAX_STYLE_PROMPT_CHARS / 7.5)} words) ` +
+        `Rewrite all ${count} prompt${count === 1 ? "" : "s"} under ${MAX_STYLE_PROMPT_CHARS} characters (about ${Math.round(MAX_STYLE_PROMPT_CHARS / 7.5)} words) ` +
         "keeping exactly the format of the examples, with nothing extra."
     );
   }
@@ -438,7 +454,7 @@ function retryNote(best, lastError, attempt) {
   return notices[Math.min(attempt, notices.length - 1)];
 }
 
-export async function generateLyricsAndStyles({ direction, mode = "melody" }, client) {
+export async function generateLyricsAndStyles({ direction, mode = "melody", genre = "", styleCount }, client) {
   const cleanDirection = String(direction ?? "").trim();
   if (!cleanDirection) throw llmError("만들고 싶은 노래의 방향을 입력해 주세요.", { code: "LLM_DIRECTION_REQUIRED", status: 400 });
   if (!new Set(["melody", "instrumental"]).has(mode)) {
@@ -453,7 +469,7 @@ export async function generateLyricsAndStyles({ direction, mode = "melody" }, cl
     const response = parseJsonObject(
       await client.complete(
         LYRIC_SYSTEM_PROMPT,
-        `Design an instrumental piece for the direction below. Never write any sung or vocal words.
+        `Design an instrumental piece for the direction below. Never write any sung or vocal words.${genre ? `\nThe genre is ${genre}.` : ""}
 Direction: ${cleanDirection}
 JSON shape: {"title":"Korean title","instrumentalPrompt":"English prompt describing the genre, the pace, the atmosphere and a full palette of warm real instruments (lead, harmony, bass and a soft rhythm layer); never a sparse solo texture"}`
       )
@@ -482,7 +498,7 @@ JSON shape: {"title":"Korean title","lyrics":"Korean lyrics including the Englis
     }
   }
 
-  const styles = await createStyles({ direction: cleanDirection, title, source: mode === "instrumental" ? instrumentalPrompt : lyrics, mode }, client);
+  const styles = await createStyles({ direction: cleanDirection, title, source: mode === "instrumental" ? instrumentalPrompt : lyrics, mode, genre: String(genre ?? "").trim(), count: styleCount ?? STYLE_COUNT }, client);
 
   return { title, mode, lyrics, instrumentalPrompt, styles };
 }
@@ -602,4 +618,103 @@ export async function generateStylesForLyrics({ direction, title, lyrics, mode =
     client
   );
   return { title: String(title ?? "").trim(), mode, lyrics: cleanLyrics, styles };
+}
+
+// ---------- the instruction lists ----------
+
+const INSTRUCTION_SPECS = Object.freeze({
+  style: {
+    language: "Korean",
+    length: "10 to 40 characters",
+    about: "song styles: the kind of story a song tells and how it tells it (for example a quiet remembrance after a break-up, a small everyday comfort, a letter that was never sent)",
+    examples: ["이별 뒤 담담하게 회상하는 이야기", "퇴근길에 하루를 스스로 다독이는 이야기"],
+  },
+  vocal: {
+    language: "Korean",
+    length: "6 to 40 characters",
+    about: "singers and voices: the gender, the range, the texture and the way they sing. Unless the request asks for something else, a real human voice: raw, soulful, intimate or warm, never cute or glossy",
+    examples: ["허스키한 중저음 여성 보컬, 담담하게 읊조리는", "깊고 따뜻한 중저음 남성 보컬"],
+  },
+  mood: {
+    language: "Korean",
+    length: "6 to 30 characters",
+    about: "moods of a song (for example bittersweet, reflective, quietly hopeful), each with a touch of depth",
+    examples: ["쓸쓸하지만 끝은 따뜻한 분위기", "사색적이고 담담한 분위기"],
+  },
+  genre: {
+    language: "English",
+    length: "1 to 6 words",
+    about: "music genres: real, specific genres, optionally with a short qualifier such as ballad or groove (for example soul ballad, bossa nova, acoustic folk ballad)",
+    examples: ["soul ballad", "bossa nova"],
+  },
+  album: {
+    language: "English",
+    length: "4 to 14 words",
+    about: "looks for an album cover picture: a medium or technique and its character. Never a look that depends on lettering: no poster, typography, comic, calligraphy, sign or text",
+    examples: ["soft watercolor illustration with bleeding pigments on textured paper", "35mm film photograph with natural grain"],
+  },
+});
+
+const INSTRUCTION_BATCH = 30;
+const INSTRUCTION_MAX_ROUNDS = 5;
+const LETTERING_LOOKS = /\b(poster|typograph\w*|lettering|calligraph\w*|sign|text|caption|label|newspaper|comic)\b/i;
+
+function cleanInstructionItem(value, kind) {
+  // The bullet or number comes off first, then the quotes around what is left.
+  const item = String(value ?? "")
+    .trim()
+    .replace(/^(?:[-*+•]|\d+[.)])\s+/, "")
+    .replace(/^[\s"'`“”‘’]+/, "")
+    .replace(/[\s"'`“”‘’]+$/, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (item.length < 2 || item.length > 200) return "";
+  if (kind === "album" && LETTERING_LOOKS.test(item)) return "";
+  return item;
+}
+
+/**
+ * Writes the items of one instruction list: `count` different items, from the request text when there is one and by
+ * the model's own choice when it is empty. Many items are asked for in rounds of at most INSTRUCTION_BATCH, each round
+ * told what is already there, because a model asked for a hundred at once loses count and repeats itself.
+ */
+export async function generateInstructionItems({ kind, text, count }, client) {
+  const spec = INSTRUCTION_SPECS[kind];
+  if (!spec) throw llmError(`알 수 없는 목록입니다. (${kind})`, { code: "LLM_INSTRUCTION_KIND_INVALID", status: 400 });
+  const wanted = Math.min(100, Math.max(1, Math.floor(Number(count)) || 1));
+  const request = String(text ?? "").trim().slice(0, 2000);
+
+  const system = `You write short list items for a song generator.
+Answer with one JSON object only, no commentary and no code fence: {"items":["item one","item two"]}.
+
+Rules:
+- Every item is ${spec.language}, ${spec.length}, one phrase on one line, with no numbering, no bullet and no quotation marks.
+- The items are ${spec.about}.
+- The items must differ clearly from each other; never repeat or rephrase an earlier one.
+- Shape examples, not to be copied: ${spec.examples.join(" | ")}`;
+
+  const items = [];
+  let lastError = null;
+  for (let round = 0; round < INSTRUCTION_MAX_ROUNDS && items.length < wanted; round += 1) {
+    const ask = Math.min(INSTRUCTION_BATCH, wanted - items.length);
+    const user = [
+      `Write ${ask} items.`,
+      request ? `They must follow this request, and still differ from each other: ${request}` : "There is no request: choose a varied set yourself.",
+      items.length ? `Already written, do not repeat: ${items.join(" | ")}` : "",
+    ].filter(Boolean).join("\n");
+    let parsed;
+    try {
+      parsed = parseJsonObject(await client.complete(system, user));
+    } catch (error) {
+      if (error?.code !== "LLM_RESPONSE_NOT_JSON") throw error;
+      lastError = error;
+      continue;
+    }
+    for (const raw of Array.isArray(parsed.items) ? parsed.items : []) {
+      const item = cleanInstructionItem(raw, kind);
+      if (item && !items.some((existing) => existing.toLowerCase() === item.toLowerCase())) items.push(item);
+    }
+  }
+  if (!items.length) throw lastError ?? llmError("LLM이 항목을 만들지 못했습니다.", { code: "LLM_INSTRUCTION_EMPTY", status: 502 });
+  return { items: items.slice(0, wanted), requested: wanted, shortBy: Math.max(0, wanted - items.length) };
 }

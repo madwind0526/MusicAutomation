@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import {
   createChainClient,
   createFallbackLlmClient,
+  generateInstructionItems,
   generateLyricsAndStyles,
   generateStylesForLyrics,
   LLM_FALLBACK_ORDER,
@@ -709,5 +710,141 @@ test("번역을 거절하는 설명문이 와도 다시 요청하고, 번역 프
   await assert.rejects(
     () => translateLyrics({ title: "비", lyrics: "[Verse 1]\n창밖에 비", language: "zh" }, alwaysRefuses),
     (error) => error.code === "LLM_RESPONSE_NOT_JSON",
+  );
+});
+
+// ---------- a fixed genre and one style ----------
+
+test("장르가 정해지면 그 장르로 스타일 하나만 만들게 한다", async () => {
+  const systems = [];
+  const users = [];
+  const one = { styles: [{ id: "style-1", genre: "Soul Ballad", name: "Quiet Soul", prompt: APPROVED_STYLE }] };
+  const client = {
+    complete: async (system, user) => {
+      if (user.includes("Write finished, high quality Korean lyrics")) return JSON.stringify({ title: "새벽", lyrics: "[Verse 1]\n창밖에 비가 온다" });
+      systems.push(system);
+      users.push(user);
+      return JSON.stringify(one);
+    },
+  };
+  const result = await generateLyricsAndStyles({ direction: "가을 이별 노래", mode: "melody", genre: "soul ballad", styleCount: 1 }, client);
+
+  assert.equal(result.styles.length, 1);
+  assert.match(systems[0], /Put exactly 1 style in "styles"\. The genre is fixed: soul ballad\./);
+  assert.doesNotMatch(systems[0], /never give the same genre twice/, "후보끼리 장르가 달라야 한다는 규칙은 빠진다");
+  assert.match(users[0], /Create 1 style that suit/);
+  assert.match(users[0], /The genre is soul ballad\./);
+  assert.match(users[0], /exactly 1 of them/);
+});
+
+test("장르를 정하지 않으면 예전처럼 후보 5개를 요청한다", async () => {
+  let system = "";
+  const client = {
+    complete: async (given, user) => {
+      if (user.includes("Write finished, high quality Korean lyrics")) return JSON.stringify({ title: "새벽", lyrics: "[Verse 1]\n창밖에 비가 온다" });
+      system = given;
+      return JSON.stringify(styles);
+    },
+  };
+  const result = await generateLyricsAndStyles({ direction: "가을 이별 노래", mode: "melody" }, client);
+  assert.equal(result.styles.length, STYLE_COUNT);
+  assert.match(system, new RegExp(`Put exactly ${STYLE_COUNT} styles`));
+  assert.match(system, /never give the same genre twice/);
+});
+
+test("연주곡도 정해진 장르로 스타일 하나를 만든다", async () => {
+  const calls = [];
+  const client = {
+    complete: async (system, user) => {
+      calls.push({ system, user });
+      if (user.includes("Design an instrumental piece")) return JSON.stringify({ title: "비 오는 밤", instrumentalPrompt: "Warm jazz trio" });
+      return JSON.stringify({ styles: [{ id: "style-1", genre: "Bossa Nova", name: "Sunlit", prompt: "Bossa nova, relaxed swaying tempo, nylon guitar, soft piano, upright bass, brushed drums" }] });
+    },
+  };
+  const result = await generateLyricsAndStyles({ direction: "비 오는 밤", mode: "instrumental", genre: "bossa nova", styleCount: 1 }, client);
+  assert.equal(result.styles.length, 1);
+  assert.match(calls[0].user, /The genre is bossa nova\./, "구성을 짤 때도 장르를 알려 준다");
+  assert.match(calls[1].system, /The genre is fixed: bossa nova\./);
+});
+
+// ---------- writing the items of an instruction list ----------
+
+function itemsClient(answers) {
+  const asked = [];
+  let index = 0;
+  return {
+    asked,
+    complete: async (system, user) => {
+      asked.push({ system, user });
+      const answer = answers[Math.min(index, answers.length - 1)];
+      index += 1;
+      return typeof answer === "string" ? answer : JSON.stringify({ items: answer(user) });
+    },
+  };
+}
+
+test("목록 항목은 요청한 개수만큼, 요청 문구를 따라 만든다", async () => {
+  const client = itemsClient([() => ["가을 저녁의 이별", "낙엽 길을 걷는 혼자", "첫서리 내린 아침의 안부"]]);
+  const result = await generateInstructionItems({ kind: "style", text: "가을에 어울리는 감성적인 노래", count: 3 }, client);
+
+  assert.deepEqual(result.items, ["가을 저녁의 이별", "낙엽 길을 걷는 혼자", "첫서리 내린 아침의 안부"]);
+  assert.equal(result.shortBy, 0);
+  assert.match(client.asked[0].user, /Write 3 items\./);
+  assert.match(client.asked[0].user, /가을에 어울리는 감성적인 노래/);
+  assert.match(client.asked[0].system, /Every item is Korean/);
+});
+
+test("요청 문구가 없으면 모델이 알아서 다양하게 만들게 한다", async () => {
+  const client = itemsClient([() => ["soul ballad", "bossa nova"]]);
+  await generateInstructionItems({ kind: "genre", text: "", count: 2 }, client);
+  assert.match(client.asked[0].user, /There is no request: choose a varied set yourself/);
+  assert.match(client.asked[0].system, /Every item is English/);
+});
+
+test("많은 항목은 30개씩 나눠 요청하고 이미 만든 것은 반복하지 않게 알려 준다", async () => {
+  let made = 0;
+  const batch = (user) => {
+    const n = Number(/Write (\d+) items/.exec(user)[1]);
+    return Array.from({ length: n }, () => `scene number ${(made += 1)}`);
+  };
+  const client = itemsClient([batch]);
+  const result = await generateInstructionItems({ kind: "album", text: "", count: 70 }, client);
+
+  assert.equal(result.items.length, 70);
+  assert.equal(client.asked.length, 3, "30 + 30 + 10");
+  assert.match(client.asked[0].user, /Write 30 items/);
+  assert.match(client.asked[2].user, /Write 10 items/);
+  assert.match(client.asked[1].user, /Already written, do not repeat: scene number 1 \|/);
+});
+
+test("번호·따옴표·불릿을 지우고 같은 항목은 한 번만 남긴다", async () => {
+  const client = itemsClient([() => ["1. \"soul ballad\"", "- Soul Ballad", "* bossa nova", "  ", "x"]]);
+  const result = await generateInstructionItems({ kind: "genre", text: "", count: 5 }, client);
+  assert.deepEqual(result.items, ["soul ballad", "bossa nova"]);
+  assert.equal(result.shortBy, 3, "모자라면 모자란 수를 알려 준다");
+});
+
+test("앨범 화풍에서는 글자에 기대는 화풍을 버린다", async () => {
+  const client = itemsClient([() => ["retro travel poster with bold typography", "thick oil painting", "comic book panel", "ink wash painting"]]);
+  const result = await generateInstructionItems({ kind: "album", text: "", count: 4 }, client);
+  assert.deepEqual(result.items, ["thick oil painting", "ink wash painting"]);
+});
+
+test("JSON이 아닌 답이 와도 다시 요청하고, 끝내 못 만들면 오류로 알린다", async () => {
+  const recovers = itemsClient(["I can't help with that.", () => ["허스키한 여성 보컬"]]);
+  const result = await generateInstructionItems({ kind: "vocal", text: "", count: 1 }, recovers);
+  assert.deepEqual(result.items, ["허스키한 여성 보컬"]);
+  assert.equal(recovers.asked.length, 2);
+
+  await assert.rejects(
+    () => generateInstructionItems({ kind: "vocal", text: "", count: 1 }, itemsClient(["거절합니다"])),
+    (error) => error.code === "LLM_RESPONSE_NOT_JSON",
+  );
+});
+
+test("알 수 없는 목록 종류는 거절한다", async () => {
+  await assert.rejects(
+    () => generateInstructionItems({ kind: "weather", text: "", count: 3 }, itemsClient([() => []])),
+    (error) => error.code === "LLM_INSTRUCTION_KIND_INVALID",
   );
 });

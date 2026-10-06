@@ -117,3 +117,36 @@ test("중국어 채널도 트랙 역할로 연결된다", () => {
   assert.equal(accountForRole(linked, "zh")?.id, "zh-1");
   assert.equal(accountForRole(linked, "ko")?.id, "ko-1");
 });
+
+test("노래 구성 설정은 기본값을 채우고 저장한 값과 파일 이름을 안전하게 따른다", () => {
+  const defaults = normalizeSettings({});
+  assert.equal(defaults.instruction.seasonAuto, true);
+  assert.deepEqual(defaults.instruction.seasonMonths, { spring: "4-5", summer: "6-8", autumn: "9-11", winter: "12-3" });
+  assert.equal(defaults.instruction.items.genre.file, "genre.md");
+  assert.equal(defaults.instruction.items.album.count, 30);
+
+  const typed = normalizeSettings({
+    instruction: {
+      seasonAuto: false,
+      seasons: { autumn: true },
+      seasonMonths: { winter: "11-2" },
+      items: { vocal: { file: "../voices", text: "허스키한 목소리", count: 12 } },
+    },
+  });
+  assert.equal(typed.instruction.seasonAuto, false);
+  assert.equal(typed.instruction.seasons.autumn, true);
+  assert.equal(typed.instruction.seasons.spring, false);
+  assert.equal(typed.instruction.seasonMonths.winter, "11-2");
+  assert.equal(typed.instruction.items.vocal.file, "voices.md", "폴더 이동은 막는다");
+  assert.equal(typed.instruction.items.vocal.count, 12);
+});
+
+test("채널을 연결해도 노래 구성 설정은 그대로 남는다", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "settings-instruction-"));
+  const service = new SettingsService({ settingsPath: path.join(dir, "settings.json"), secretsPath: path.join(dir, "secrets.json"), env: {} });
+  await service.save({ instruction: { seasonAuto: false, seasons: { winter: true } } });
+  await service.upsertYoutubeAccount({ id: "a", role: "ko", label: "한국어" }, { clientId: "c", clientSecret: "s", refreshToken: "r" });
+  const loaded = await service.load();
+  assert.equal(loaded.instruction.seasonAuto, false);
+  assert.equal(loaded.instruction.seasons.winter, true);
+});

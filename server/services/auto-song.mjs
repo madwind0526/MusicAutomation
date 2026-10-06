@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import { SongYueError } from "../songyue/errors.mjs";
 import { pickDirection } from "./direction-pool.mjs";
+import { composeDirection, createRandom, makeSeed } from "./instruction.mjs";
 import {
   generateLyricsAndStyles,
   neutralizeStyleLanguage,
@@ -28,6 +29,24 @@ function normalizeLanguages(input) {
   return selected.length ? selected : ["ko"];
 }
 
+/** A genre from the instruction lists fixes the style: one style prompt in that genre instead of five alternatives. */
+function genreOptions(picks) {
+  return picks?.genre ? { genre: picks.genre, styleCount: 1 } : {};
+}
+
+const PICK_FIELDS = ["style", "vocal", "mood", "genre", "album", "season", "seasonLabel", "seasonSource"];
+
+/** The choices the browser sends back for the song on screen: known text fields only, each of a sane length. */
+function sanitizePicks(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  const picks = {};
+  for (const field of PICK_FIELDS) {
+    const value = typeof raw[field] === "string" ? raw[field].trim().slice(0, 300) : "";
+    if (value) picks[field] = value;
+  }
+  return Object.keys(picks).length ? picks : null;
+}
+
 function messageOf(error) {
   return error instanceof SongYueError ? error.message : String(error?.message ?? error);
 }
@@ -51,20 +70,24 @@ function pickStylePrompt(styles, random) {
  * invents it. Returns the Korean song plus a translation per checked language, and enqueues nothing,
  * so the page can show the result in the form before any audio is rendered.
  */
-export async function prepareSong(input = {}, { client, onStep } = {}) {
+export async function prepareSong(input = {}, { client, onStep, instruction } = {}) {
   const mode = input.mode === "instrumental" ? "instrumental" : "melody";
   const languages = normalizeLanguages(input.languages);
   const report = (step, detail = "") => onStep?.({ step, detail });
   const typed = String(input.direction ?? "").trim();
 
   let direction = typed;
+  let picks = null;
   if (!direction) {
     report("topic", "주제를 고르는 중");
-    direction = pickDirection({ mode });
+    // The instruction lists (style, vocal, mood, genre, season, album look) decide the song when they hold
+    // anything; the old phrase pool is what is left when they do not.
+    picks = instruction ? await instruction.pickSong() : null;
+    direction = picks ? composeDirection(picks, { instrumental: mode === "instrumental" }) : pickDirection({ mode });
   }
 
   report("lyrics", mode === "instrumental" ? "연주곡 구성을 만드는 중" : "가사를 만드는 중");
-  const source = await generateLyricsAndStyles({ direction, mode }, client);
+  const source = await generateLyricsAndStyles({ direction, mode, ...genreOptions(picks) }, client);
   report("styles", "스타일을 만드는 중");
 
   const selectedStyleIndex = pickStyleIndex(source.styles.length);
@@ -79,7 +102,7 @@ export async function prepareSong(input = {}, { client, onStep } = {}) {
       if (language === "ko") continue;
       try {
         report("translate", language === "inst" ? "악기만 버전을 준비하는 중" : `${LANGUAGE_LABELS[language]} 가사로 번역하는 중`);
-        translations.push(await buildExtraTrack({ language, direction, title: source.title, lyrics: source.lyrics, baseStyle }, client));
+        translations.push(await buildExtraTrack({ language, direction, title: source.title, lyrics: source.lyrics, baseStyle, picks }, client));
       } catch (error) {
         // One failed translation must not discard the text that already succeeded.
         skipped.push({ language, error: messageOf(error) });
@@ -90,6 +113,8 @@ export async function prepareSong(input = {}, { client, onStep } = {}) {
   return {
     direction,
     directionPicked: !typed,
+    // What the lists gave this song (null when the old pool was used); the browser sends it back with the queue request.
+    picks,
     title: source.title,
     lyrics: source.lyrics,
     mode,
@@ -107,7 +132,7 @@ export async function prepareSong(input = {}, { client, onStep } = {}) {
  * Translations already produced by prepareSong are reused; anything missing is translated here so
  * the manual "AI 가사 만들기" path also gets English and Japanese.
  */
-export async function queueSong(input = {}, { client, jobManager, onStep } = {}) {
+export async function queueSong(input = {}, { client, jobManager, onStep, instruction } = {}) {
   const mode = input.mode === "instrumental" ? "instrumental" : "melody";
   const languages = normalizeLanguages(input.languages);
   const report = (step, detail = "") => onStep?.({ step, detail });
@@ -135,6 +160,10 @@ export async function queueSong(input = {}, { client, jobManager, onStep } = {})
   // A topic the app picked itself is not a topic the user cares about, so every further song gets its own
   // random one; a typed direction is kept for all of them, written out differently each time.
   const randomDirection = input.randomDirection === true;
+  // The song on screen was drawn from the instruction lists when the browser sends its choices back. The songs
+  // after it are drawn the same way, from one generator started from today's date and time.
+  const firstPicks = instruction ? sanitizePicks(input.picks) : null;
+  const random = firstPicks ? createRandom(makeSeed()) : null;
   const songs = [];
   const skipped = [];
   // "Make only": the songs are generated and kept, and uploaded later from the job card if wanted.
@@ -143,9 +172,15 @@ export async function queueSong(input = {}, { client, jobManager, onStep } = {})
   for (let index = 0; index < songCount; index += 1) {
     let written;
     let songDirection = direction;
+    let songPicks = null;
     try {
-      songDirection = index > 0 && randomDirection ? pickDirection({ mode }) : direction;
-      written = await writeSongText({ direction: songDirection, mode, index, form: { title, lyrics: lyric, baseStyle }, report, client });
+      if (index === 0) songPicks = firstPicks;
+      else if (random) songPicks = await instruction.pickSong({ random });
+      if (index > 0) {
+        if (songPicks) songDirection = composeDirection(songPicks, { instrumental: mode === "instrumental" });
+        else if (randomDirection) songDirection = pickDirection({ mode });
+      }
+      written = await writeSongText({ direction: songDirection, mode, index, form: { title, lyrics: lyric, baseStyle }, report, client, picks: songPicks });
     } catch (error) {
       // One song that cannot be written must not throw away the songs already queued.
       skipped.push({ song: index + 1, error: messageOf(error) });
@@ -157,7 +192,8 @@ export async function queueSong(input = {}, { client, jobManager, onStep } = {})
     // object is shared by reference by every job of the song; the Korean job is queued before the English
     // translation exists, so the English text is filled in here as soon as it is known and is read when the
     // picture is made, minutes after the song started.
-    const cover = { group: randomUUID(), title: written.title, lyrics: written.lyrics, style: written.baseStyle };
+    // artStyle is the album look the lists gave this song; without one the look follows the picture's seed.
+    const cover = { group: randomUUID(), title: written.title, lyrics: written.lyrics, style: written.baseStyle, ...(songPicks?.album ? { artStyle: songPicks.album } : {}) };
 
     // An instrumental piece has no tracks to choose from, so it is always rendered; a sung song renders its
     // Korean track only when Korean is checked.
@@ -173,7 +209,7 @@ export async function queueSong(input = {}, { client, jobManager, onStep } = {})
         if (!entry) {
           try {
             report("translate", language === "inst" ? "악기만 버전을 만드는 중" : `${LANGUAGE_LABELS[language]} 가사로 번역하는 중`);
-            entry = await buildExtraTrack({ language, direction: songDirection, title: written.title, lyrics: written.lyrics, baseStyle: written.baseStyle }, client);
+            entry = await buildExtraTrack({ language, direction: songDirection, title: written.title, lyrics: written.lyrics, baseStyle: written.baseStyle, picks: songPicks }, client);
           } catch (error) {
             skipped.push({ song: index + 1, language, error: messageOf(error) });
             continue;
@@ -215,10 +251,10 @@ export async function queueSong(input = {}, { client, jobManager, onStep } = {})
  * hand-picked style are used exactly as they are; every song after it is written fresh from the same
  * direction, which is what makes "만들 곡 수" a number of different songs.
  */
-async function writeSongText({ direction, mode, index, form, report, client }) {
+async function writeSongText({ direction, mode, index, form, report, client, picks }) {
   if (index === 0) return { title: form.title, lyrics: form.lyrics, baseStyle: form.baseStyle };
   report("lyrics", mode === "instrumental" ? `${index + 1}번째 연주곡 구성을 만드는 중` : `${index + 1}번째 가사를 만드는 중`);
-  const written = await generateLyricsAndStyles({ direction, mode }, client);
+  const written = await generateLyricsAndStyles({ direction, mode, ...genreOptions(picks) }, client);
   const style = pickStylePrompt(written.styles);
   const incomplete = !String(written.title ?? "").trim() || !style || (mode === "melody" && !String(written.lyrics ?? "").trim());
   if (incomplete) throw new SongYueError("가사나 스타일을 만들지 못했습니다.", { code: "TEXT_INCOMPLETE", status: 502 });
@@ -230,9 +266,9 @@ async function writeSongText({ direction, mode, index, form, report, client }) {
  * keep the musical style. The vocal-free track cannot reuse that style - it describes a singer - so it
  * is written from the original direction by the same instrumental pipeline the instrumental mode uses.
  */
-async function buildExtraTrack({ language, direction, title, lyrics, baseStyle }, client) {
+async function buildExtraTrack({ language, direction, title, lyrics, baseStyle, picks }, client) {
   if (language === "inst") {
-    const instrumental = await generateLyricsAndStyles({ direction, mode: "instrumental" }, client);
+    const instrumental = await generateLyricsAndStyles({ direction, mode: "instrumental", ...genreOptions(picks) }, client);
     return {
       language,
       title: instrumental.title,

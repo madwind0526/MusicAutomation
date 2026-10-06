@@ -15,11 +15,14 @@ import { SongYueJobManager } from "./songyue/job-manager.mjs";
 import { createJobStore } from "./songyue/job-store.mjs";
 import { allocateOutputPath, defaultOutputRoot, fileDateStamp } from "./songyue/output-path.mjs";
 import { writeSongSidecars } from "./songyue/sidecar.mjs";
-import { createFallbackLlmClient, generateLyricsAndStyles, generateStylesForLyrics } from "./services/llm.mjs";
+import { createFallbackLlmClient, generateInstructionItems, generateLyricsAndStyles, generateStylesForLyrics } from "./services/llm.mjs";
 import { prepareSong, queueSong } from "./services/auto-song.mjs";
+import { DEFAULT_GENRES, INSTRUCTION_KINDS, INSTRUCTION_META, createInstructionService, safeInstructionFileName } from "./services/instruction.mjs";
+import { readArtStyles } from "./services/art-style.mjs";
 import { CLI_PROVIDERS, isCommandInstalled } from "./services/llm-cli.mjs";
 import { ACCOUNT_ROLES, SettingsService, accountForRole } from "./services/settings.mjs";
 import { listDirectory } from "./services/browse.mjs";
+import { readDirectionPool } from "./services/direction-pool.mjs";
 import { readLibrary, deleteLibrarySong } from "./services/library.mjs";
 import { YouTubeUploader, isYouTubeVideoFile } from "./services/youtube.mjs";
 import { applyAfterUpload } from "./services/after-upload.mjs";
@@ -68,6 +71,19 @@ const songYueClient = new SongYueClient({
   baseUrl: envValue(process.env, "SONGYUE2_API_URL", "SONGYUE_API_URL") || undefined,
 });
 const youTubeUploader = new YouTubeUploader();
+
+// The instruction lists (style, vocal, mood, genre, album look) live as markdown files in the instruction folder. A new
+// install starts them from the old phrase pool, the art style list and a few genres; after that the files are the user's.
+function instructionSeeds() {
+  let pool = { content: [], vocal: [], mood: [] };
+  try {
+    pool = readDirectionPool();
+  } catch {
+    // Without the pool the lists simply start empty and the user writes or generates them.
+  }
+  return { style: pool.content, vocal: pool.vocal, mood: pool.mood, genre: [...DEFAULT_GENRES], album: readArtStyles() };
+}
+const instructionService = createInstructionService({ root: ROOT, getSettings: () => settingsService.load(), seeds: instructionSeeds() });
 // Which songs are already on YouTube, keyed by file stem, so the library can show it and never upload twice.
 const uploadRegistry = createUploadRegistry(path.join(ROOT, "data", "runtime", "uploads.json"));
 const libraryUploadsInFlight = new Set();
@@ -419,8 +435,9 @@ async function handleLibraryCover(id, response) {
       lyrics: lyricBody ? song.lyrics : "",
       style: song.style,
       instrumental: !lyricBody,
-      // A fresh picture every time it is asked for, not the same one again.
+      // A fresh picture every time it is asked for, not the same one again, and a new look from the album list.
       seed: Date.now() % 2147483647,
+      artStyle: await instructionService.pickAlbum().catch(() => undefined),
       llm: optionalLlmClient(settings),
       env: process.env,
       ffmpeg: ffmpegPath,
@@ -488,6 +505,31 @@ async function handleAdapters(response) {
     // Unreachable is not an error for the page: it just cannot tell which names are installed.
     sendJson(response, 200, { adapters: [], unavailable: true });
   }
+}
+
+function instructionKind(kind) {
+  if (!INSTRUCTION_KINDS.includes(kind)) throw new SongYueError("알 수 없는 목록입니다.", { code: "INSTRUCTION_KIND_INVALID", status: 404 });
+  return kind;
+}
+
+async function handleInstructionItems(kind, response) {
+  sendJson(response, 200, { kind: instructionKind(kind), items: await instructionService.items(kind) });
+}
+
+// Writes one list with the LLM from the request text and count, saves it in the file the user named, and remembers the
+// file name, the text and the count in the settings so the page shows them again.
+async function handleInstructionGenerate(kind, request, response) {
+  instructionKind(kind);
+  const body = await readJsonBody(request);
+  const settings = await settingsService.load();
+  const file = safeInstructionFileName(body.file, INSTRUCTION_META[kind].file);
+  const text = String(body.text ?? "").slice(0, 2000);
+  const count = Math.min(100, Math.max(1, Math.floor(Number(body.count)) || INSTRUCTION_META[kind].count));
+  const result = await generateInstructionItems({ kind, text, count }, llmClientFor(settings));
+  const saved = await instructionService.write(kind, result.items, file);
+  settings.instruction.items[kind] = { file: saved, text, count };
+  await settingsService.save(settings);
+  sendJson(response, 200, { kind, file: saved, count: result.items.length, requested: result.requested, shortBy: result.shortBy, items: result.items });
 }
 
 async function handleHealth(response) {
@@ -578,11 +620,14 @@ async function handlePrepareSong(request, response) {
   const settings = await settingsService.load();
   const result = await prepareSong(body, {
     client: llmClientFor(settings),
+    instruction: instructionService,
     onStep: (step) => console.log(`[song] ${step.step}: ${step.detail}`),
   });
   sendJson(response, 200, {
     direction: result.direction,
     directionPicked: result.directionPicked,
+    // What the instruction lists gave this song (null when the old pool was used); sent back with the queue request.
+    picks: result.picks,
     title: result.title,
     lyrics: result.lyrics,
     mode: result.mode,
@@ -603,6 +648,7 @@ async function handleQueueSong(request, response) {
     { ...body, outputRoot: body.outputRoot || settings.outputRoot || process.env.MUSIC_OUTPUT_ROOT || undefined },
     {
       client: llmClientFor(settings),
+      instruction: instructionService,
       jobManager,
       onStep: (step) => console.log(`[song] ${step.step}: ${step.detail}`),
     }
@@ -809,6 +855,11 @@ const server = createServer(async (request, response) => {
     if (pathname === "/api/health") return await handleHealth(response);
     if (pathname === "/api/songyue/adapters" && method === "GET") return await handleAdapters(response);
     if (pathname === "/api/system/stats" && method === "GET") return await handleSystemStats(response);
+    if (pathname === "/api/instruction" && method === "GET") return sendJson(response, 200, await instructionService.status());
+    const instructionItems = /^\/api\/instruction\/([a-z]+)\/items$/.exec(pathname);
+    if (instructionItems && method === "GET") return await handleInstructionItems(instructionItems[1], response);
+    const instructionGenerate = /^\/api\/instruction\/([a-z]+)\/generate$/.exec(pathname);
+    if (instructionGenerate && method === "POST") return await handleInstructionGenerate(instructionGenerate[1], request, response);
     if (pathname === "/api/library" && method === "GET") return await handleLibrary(response);
     const libraryAudio = /^\/api\/library\/audio\/(.+)$/.exec(pathname);
     if (libraryAudio && method === "GET") return await handleLibraryAudio(decodeURIComponent(libraryAudio[1]), response);
@@ -864,6 +915,11 @@ server.listen(PORT, "127.0.0.1", () => {
   console.log(`[music-automation] API server on http://127.0.0.1:${PORT}`);
   console.log(`[music-automation] .env: ${env.loaded ? env.file : "not found (using settings and environment)"}`);
   console.log(`[music-automation] output root: ${process.env.MUSIC_OUTPUT_ROOT || defaultOutputRoot()}`);
+  // The list files are read when they are first needed; a new install gets them written from the seed lists.
+  instructionService.ensureSeeded().then(
+    (created) => console.log(`[music-automation] instruction folder: ${instructionService.dir}${created.length ? ` (created: ${created.join(", ")})` : ""}`),
+    (error) => console.warn(`[music-automation] instruction folder could not be prepared: ${error.message}`),
+  );
 });
 
 for (const signal of ["SIGINT", "SIGTERM"]) {

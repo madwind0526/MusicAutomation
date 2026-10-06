@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { envValue, loadEnvFile } from "../env.mjs";
 import { AFTER_UPLOAD_ACTIONS } from "./after-upload.mjs";
 import { INSTRUMENTAL_LORA } from "../songyue/request.mjs";
+import { normalizeInstructionSettings } from "./instruction.mjs";
 
 // Loaded here as well as in index.mjs because DEFAULT_SETTINGS is built while this module is being
 // imported, which is before index.mjs's body runs. loadEnvFile is idempotent, so running it from
@@ -21,6 +22,9 @@ export const DEFAULT_SETTINGS = Object.freeze({
   // can offer a working folder as a starting point instead of a blank field.
   outputRoot: "",
   instrumentalLoras: DEFAULT_INSTRUMENTAL_LORAS,
+  // What a song is drawn from: the season, and for each list (style, vocal, mood, genre, album look) its file name and
+  // the request and count last used to write it.
+  instruction: normalizeInstructionSettings(),
   llm: {
     provider: "none",
     endpoint: "",
@@ -124,6 +128,7 @@ export function normalizeSettings(input = {}) {
     songYueApiUrl: normalizeUrl(input.songYueApiUrl, DEFAULT_SETTINGS.songYueApiUrl),
     outputRoot: cleanString(input.outputRoot, DEFAULT_SETTINGS.outputRoot),
     instrumentalLoras: normalizeInstrumentalLoras(input.instrumentalLoras),
+    instruction: normalizeInstructionSettings(input.instruction),
     llm: {
       provider,
       endpoint: cleanString(llmInput.endpoint),
@@ -280,6 +285,7 @@ export class SettingsService {
       songYueApiUrl: current.songYueApiUrl,
       outputRoot: current.outputRoot,
       instrumentalLoras: current.instrumentalLoras,
+      instruction: current.instruction,
       llm: current.llm,
       youtube: { ...current.youtube, accounts }
     });

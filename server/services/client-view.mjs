@@ -44,6 +44,7 @@ export function toClientSettings(settings, env = process.env) {
     // only the initial default when nothing has been chosen yet.
     outputRoot: settings.outputRoot || env.MUSIC_OUTPUT_ROOT || "",
     instrumentalLoras: [...settings.instrumentalLoras],
+    instruction: settings.instruction,
   };
 }
 
@@ -53,6 +54,7 @@ export function fromClientSettings(input = {}) {
     songYueApiUrl: input.songyueApiUrl,
     outputRoot: input.outputRoot,
     instrumentalLoras: input.instrumentalLoras,
+    instruction: input.instruction,
     llm: {
       provider: PROVIDER_TO_SERVER[input.llmProvider] ?? "none",
       endpoint: input.llmBaseUrl,

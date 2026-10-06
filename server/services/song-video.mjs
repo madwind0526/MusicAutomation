@@ -23,7 +23,7 @@ const DEFAULT_COMFY_URL = "http://127.0.0.1:8190";
  * chose: ComfyUI (Krea2 first), then a free web photo, then a generated graphic. `plan` can be passed in so the
  * songs of one job (which share a lyric) are planned once but still get a picture each.
  */
-export async function makeSongCover({ title, lyrics, style, instrumental, seed, plan, llm, env = process.env, ffmpeg = "ffmpeg", fetchImpl = globalThis.fetch }) {
+export async function makeSongCover({ title, lyrics, style, instrumental, seed, artStyle, plan, llm, env = process.env, ffmpeg = "ffmpeg", fetchImpl = globalThis.fetch }) {
   const usedPlan = plan ?? (await planCover({ title, lyrics, style, instrumental }, llm));
   const order = String(env.COVER_SOURCES ?? "comfy,web,graphic")
     .split(",")
@@ -36,7 +36,7 @@ export async function makeSongCover({ title, lyrics, style, instrumental, seed, 
       comfy: () =>
         generateComfyImage({
           endpoint: env.COMFYUI_URL || DEFAULT_COMFY_URL,
-          prompt: buildComfyPrompt(usedPlan.scene || "A quiet, atmospheric landscape at dusk", style, pickArtStyle(seed)),
+          prompt: buildComfyPrompt(usedPlan.scene || "A quiet, atmospheric landscape at dusk", style, artStyle || pickArtStyle(seed)),
           seed,
           model: env.COVER_COMFY_MODEL || "auto",
           fetchImpl,
@@ -104,6 +104,8 @@ export function createVideoComposer({ getLlm, env, ffmpeg = "ffmpeg", makeCover 
           lyrics: setLyrics,
           style: set.style || job.request.style,
           instrumental: !setLyrics.replace(/\[[^\]]*\]/g, "").trim(),
+          // The album look drawn from the instruction list for this song, when there was one.
+          artStyle: set.artStyle,
         }
       : {
           title: job.request.title || "",

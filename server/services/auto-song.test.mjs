@@ -623,3 +623,133 @@ test("중국어 트랙은 일본어 다음 순서로 번역되어 곡으로 만�
   assert.equal(chinese.request.mode, "melody");
   assert.equal(chinese.request.style.includes("Korean"), false, "스타일에서 Korean이 빠진다");
 });
+
+// ---------- songs drawn from the instruction lists ----------
+
+const PICKS_AUTUMN = { style: "이별 뒤 담담하게 회상하는 이야기", vocal: "허스키한 중저음 여성 보컬", mood: "쓸쓸하지만 끝은 따뜻한 분위기", genre: "soul ballad", album: "thick oil painting with visible brush strokes", season: "autumn", seasonLabel: "가을", seasonSource: "auto" };
+const PICKS_SECOND = { style: "퇴근길에 하루를 다독이는 이야기", vocal: "깊고 따뜻한 중저음 남성 보컬", mood: "사색적이고 담담한 분위기", genre: "bossa nova", album: "ink wash painting", season: "autumn", seasonLabel: "가을", seasonSource: "auto" };
+
+/** A stand-in for the instruction service that hands out the given songs one after another. */
+function stubInstruction(songs) {
+  const calls = [];
+  return {
+    calls,
+    async pickSong(options = {}) {
+      calls.push(options);
+      return songs[(calls.length - 1) % songs.length];
+    },
+  };
+}
+
+/** The scripted model, except that a request for exactly one style gets one style (a fixed genre asks for that). */
+function singleStyleClient(base = scriptedClient({ startAt: 1 })) {
+  return {
+    log: base.log,
+    async complete(system, user) {
+      if (system.includes("music producer") && /Put exactly 1 style/.test(system)) {
+        base.log.push({ system, user });
+        const genre = /The genre is fixed: ([^.]+)\./.exec(system)?.[1] ?? "x";
+        // An instrumental style names no voice at all, or it is thrown away.
+        const prompt = system.includes("instrumental pieces")
+          ? `${genre}, slow unhurried tempo, warm piano sound, upright bass, soft brushed drums`
+          : `Style: ${genre} with warm vocals, Piano, Vocals are warm, Tempo slow, Mood: calm`;
+        return JSON.stringify({ styles: [{ id: "style-1", genre, name: `${genre} style`, prompt }] });
+      }
+      // base.complete writes its own log entry.
+      return base.complete(system, user);
+    },
+  };
+}
+
+test("목록이 있으면 준비 단계가 목록에서 뽑은 구성으로 방향을 만들고 장르로 스타일 하나를 만든다", async () => {
+  const instruction = stubInstruction([PICKS_AUTUMN]);
+  const client = singleStyleClient(scriptedClient());
+  const result = await prepareSong({ mode: "melody", direction: "", languages: ["ko"] }, { client, instruction });
+
+  assert.deepEqual(result.picks, PICKS_AUTUMN);
+  assert.equal(result.directionPicked, true);
+  assert.equal(result.direction, "이별 뒤 담담하게 회상하는 이야기. 가을에 어울리는 노래. 허스키한 중저음 여성 보컬, 쓸쓸하지만 끝은 따뜻한 분위기.");
+  assert.equal(result.styles.length, 1, "장르가 정해졌으니 후보 5개가 아니라 1개");
+  assert.match(result.baseStyle, /soul ballad/);
+  assert.equal(result.selectedStyleIndex, 0);
+  const lyricPrompt = client.log.find((entry) => entry.user.includes("Write finished, high quality Korean lyrics"));
+  assert.match(lyricPrompt.user, /이별 뒤 담담하게 회상하는 이야기\. 가을에 어울리는 노래\./, "가사 요청에 이야기·계절·보컬·분위기가 들어간다");
+  const stylePrompt = client.log.find((entry) => entry.system.includes("music producer"));
+  assert.match(stylePrompt.system, /The genre is fixed: soul ballad/);
+});
+
+test("장르 목록이 비어 있으면 후보 5개 중 랜덤으로 예전처럼 고른다", async () => {
+  const { genre, ...withoutGenre } = PICKS_AUTUMN;
+  void genre;
+  const result = await prepareSong({ mode: "melody", direction: "", languages: ["ko"] }, { client: scriptedClient(), instruction: stubInstruction([withoutGenre]) });
+  assert.equal(result.styles.length, STYLE_COUNT);
+  assert.equal(result.picks.genre, undefined);
+});
+
+test("방향을 직접 입력하면 목록을 쓰지 않는다", async () => {
+  const instruction = stubInstruction([PICKS_AUTUMN]);
+  const result = await prepareSong({ mode: "melody", direction: "내가 쓴 방향", languages: ["ko"] }, { client: scriptedClient(), instruction });
+  assert.equal(instruction.calls.length, 0);
+  assert.equal(result.picks, null);
+  assert.equal(result.direction, "내가 쓴 방향");
+});
+
+test("목록에 쓸 것이 없으면(null) 예전 문구 풀로 방향을 만든다", async () => {
+  const instruction = { pickSong: async () => null };
+  const result = await prepareSong({ mode: "melody", direction: "", languages: ["ko"] }, { client: scriptedClient(), instruction });
+  assert.equal(result.picks, null);
+  assert.ok(result.direction.length > 10);
+});
+
+test("연주곡 방향에는 보컬을 넣지 않는다", async () => {
+  const result = await prepareSong({ mode: "instrumental", direction: "", languages: ["ko"] }, { client: singleStyleClient(scriptedClient()), instruction: stubInstruction([PICKS_AUTUMN]) });
+  assert.equal(result.direction, "이별 뒤 담담하게 회상하는 이야기. 가을에 어울리는 노래. 쓸쓸하지만 끝은 따뜻한 분위기.");
+});
+
+test("큐에 넣을 때 첫 곡의 앨범 화풍은 화면에서 온 구성이고 다음 곡들은 목록에서 새로 뽑는다", async () => {
+  const instruction = stubInstruction([PICKS_SECOND]);
+  const client = singleStyleClient(scriptedClient({ startAt: 1 }));
+  const jobManager = stubJobManager();
+  await queueSong({ ...QUEUE, direction: "방향", picks: PICKS_AUTUMN, count: 3 }, { client, jobManager, instruction });
+
+  assert.equal(instruction.calls.length, 2, "둘째·셋째 곡만 새로 뽑는다");
+  assert.ok(instruction.calls.every((call) => typeof call.random === "function"), "한 난수기에서 이어서 뽑는다");
+  const covers = jobManager.enqueued.map((job) => job.request.meta.cover);
+  assert.equal(covers[0].artStyle, PICKS_AUTUMN.album);
+  assert.equal(covers[1].artStyle, PICKS_SECOND.album);
+  assert.equal(covers[2].artStyle, PICKS_SECOND.album);
+  assert.equal(jobManager.enqueued[0].request.lyric, LYRICS, "첫 곡은 화면 내용 그대로");
+  const prompts = client.log.filter((entry) => entry.user.includes("Write finished, high quality Korean lyrics")).map((entry) => entry.user);
+  assert.equal(prompts.length, 2);
+  assert.ok(prompts.every((prompt) => prompt.includes("퇴근길에 하루를 다독이는 이야기")), "둘째·셋째 곡의 가사는 새로 뽑은 이야기로 쓴다");
+  assert.ok(client.log.filter((entry) => entry.system.includes("music producer")).every((entry) => /The genre is fixed: bossa nova/.test(entry.system)), "새로 뽑은 장르로 스타일을 만든다");
+});
+
+test("한 곡의 트랙들은 같은 앨범 화풍을 공유하고 연주곡 트랙도 뽑힌 장르를 쓴다", async () => {
+  const client = singleStyleClient(scriptedClient({ startAt: 1, translations: { en: { title: "4 AM", lyrics: EN_LYRICS } } }));
+  const jobManager = stubJobManager();
+  await queueSong({ ...QUEUE, direction: "방향", picks: PICKS_AUTUMN, languages: ["ko", "en", "inst"], translations: [{ language: "en", title: "4 AM", lyrics: EN_LYRICS, style: STYLE.prompt }] }, { client, jobManager, instruction: stubInstruction([PICKS_SECOND]) });
+
+  const covers = jobManager.enqueued.map((job) => job.request.meta.cover);
+  assert.equal(new Set(covers).size, 1);
+  assert.equal(covers[0].artStyle, PICKS_AUTUMN.album);
+  const instrumentalStyle = client.log.find((entry) => entry.system.includes("instrumental pieces"));
+  assert.match(instrumentalStyle.system, /The genre is fixed: soul ballad/);
+});
+
+test("브라우저가 보낸 구성은 알려진 글자 항목만 받고 길이를 줄인다", async () => {
+  const jobManager = stubJobManager();
+  await queueSong({ ...QUEUE, direction: "방향", picks: { album: "x".repeat(900), style: 123, evil: "<script>", genre: { a: 1 } } }, { client: singleStyleClient(), jobManager, instruction: stubInstruction([PICKS_SECOND]) });
+  assert.equal(jobManager.enqueued[0].request.meta.cover.artStyle.length, 300);
+
+  const none = stubJobManager();
+  await queueSong({ ...QUEUE, direction: "방향", picks: { style: 123, evil: "x" } }, { client: singleStyleClient(), jobManager: none, instruction: stubInstruction([PICKS_SECOND]) });
+  assert.equal(none.enqueued[0].request.meta.cover.artStyle, undefined, "쓸 수 있는 항목이 없으면 구성이 없는 것과 같다");
+});
+
+test("목록 서비스가 없으면 구성이 와도 예전 방식 그대로다", async () => {
+  const jobManager = stubJobManager();
+  await queueSong({ ...QUEUE, direction: "방향", picks: PICKS_AUTUMN, count: 2 }, { client: scriptedClient({ startAt: 1 }), jobManager });
+  assert.equal(jobManager.enqueued[0].request.meta.cover.artStyle, undefined);
+  assert.equal(jobManager.enqueued.length, 2);
+});

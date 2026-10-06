@@ -486,7 +486,7 @@ JSON shape: {"title":"Korean title","instrumentalPrompt":"English prompt describ
     const response = parseJsonObject(
       await client.complete(
         LYRIC_SYSTEM_PROMPT,
-        `Write finished, high quality Korean lyrics for the direction below.
+        `Write finished, high quality Korean lyrics for the direction below.${genre ? `\nThe genre is ${genre}. Let the imagery, wording and rhythm of the lyrics suit this genre.` : ""}
 Direction: ${cleanDirection}
 JSON shape: {"title":"Korean title","lyrics":"Korean lyrics including the English section tags"}`
       )

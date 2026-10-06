@@ -737,6 +737,25 @@ test("장르가 정해지면 그 장르로 스타일 하나만 만들게 한다"
   assert.match(users[0], /exactly 1 of them/);
 });
 
+test("장르가 정해지면 가사 요청에도 장르를 알려 준다", async () => {
+  const lyricUsers = [];
+  const one = { styles: [{ id: "style-1", genre: "Flamenco", name: "Flamenco", prompt: APPROVED_STYLE }] };
+  const client = {
+    complete: async (system, user) => {
+      if (user.includes("Write finished, high quality Korean lyrics")) {
+        lyricUsers.push(user);
+        return JSON.stringify({ title: "새벽", lyrics: "[Verse 1]\n창밖에 비가 온다" });
+      }
+      return JSON.stringify(one);
+    },
+  };
+  await generateLyricsAndStyles({ direction: "가을 이별 노래", mode: "melody", genre: "flamenco guitar", styleCount: 1 }, client);
+  await generateLyricsAndStyles({ direction: "가을 이별 노래", mode: "melody", styleCount: 5 }, { complete: async (system, user) => (user.includes("Write finished") ? (lyricUsers.push(user), JSON.stringify({ title: "새벽", lyrics: "[Verse 1]\n창밖에 비가 온다" })) : JSON.stringify(styles)) });
+
+  assert.match(lyricUsers[0], /The genre is flamenco guitar\. Let the imagery, wording and rhythm of the lyrics suit this genre\./);
+  assert.doesNotMatch(lyricUsers[1], /The genre is/, "장르가 없으면 가사 요청에 장르 줄을 넣지 않는다");
+});
+
 test("장르를 정하지 않으면 예전처럼 후보 5개를 요청한다", async () => {
   let system = "";
   const client = {

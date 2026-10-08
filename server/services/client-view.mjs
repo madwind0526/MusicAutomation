@@ -40,6 +40,8 @@ export function toClientSettings(settings, env = process.env) {
     youtubePrivacyStatus: settings.youtube.privacyStatus,
     afterUpload: settings.youtube.afterUpload,
     moveFolder: settings.youtube.moveFolder,
+    retentionDays: settings.youtube.retentionDays,
+    retentionConfirmed: settings.youtube.retentionConfirmed === true,
     youtubeAiDisclosure: settings.youtube.aiDisclosure,
     youtubeNotifySubscribers: settings.youtube.notifySubscribers,
     // The stored value wins so the settings page reflects what was actually saved; the env var is
@@ -67,6 +69,9 @@ export function fromClientSettings(input = {}) {
       privacyStatus: input.youtubePrivacyStatus,
       afterUpload: input.afterUpload,
       moveFolder: input.moveFolder,
+      retentionDays: input.retentionDays,
+      // Saving the settings page is the user confirming the value that is on screen.
+      retentionConfirmed: true,
       aiDisclosure: input.youtubeAiDisclosure,
       notifySubscribers: input.youtubeNotifySubscribers,
       categoryId: "10",

@@ -3779,3 +3779,28 @@ select option {
   background: #1e1b25;
   color: #ece9f4;
 }
+
+.settings-row {
+  display: flex;
+  gap: 16px;
+  align-items: flex-start;
+  flex-wrap: wrap;
+}
+
+.settings-row > .form-field {
+  flex: 1 1 260px;
+}
+
+.settings-row > .retention-field {
+  flex: 0 1 260px;
+}
+
+.retention-field input {
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid #3b3547;
+  border-radius: var(--radius);
+  background: #1e1b25;
+  color: inherit;
+  font-size: 11.5px;
+}

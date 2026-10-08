@@ -266,6 +266,10 @@ export interface AppSettings {
   /** What to do with a song's video once it is on YouTube. */
   afterUpload: AfterUploadAction;
   moveFolder: string;
+  /** Days of songs and jobs to keep; older ones are deleted. -1 keeps everything. */
+  retentionDays: number;
+  /** False until the settings were saved once: nothing is deleted before the user has seen the value. */
+  retentionConfirmed: boolean;
   /** Upload every video with YouTube's "AI use" label. */
   youtubeAiDisclosure: boolean;
   /** Notify subscribers of each new upload (off: a batch of tracks does not send a burst of notifications). */
@@ -340,6 +344,16 @@ export interface Library {
   /** Songs cleared from the list that are still on disk. */
   hiddenCount?: number;
   songs: LibrarySong[];
+}
+
+export interface RetentionPreview {
+  days: number;
+  confirmed: boolean;
+  /** Songs and jobs that the value would delete right now. */
+  songs: number;
+  /** Of those songs, the ones that never reached YouTube. */
+  notUploaded: number;
+  jobs: number;
 }
 
 export interface FolderEntry {

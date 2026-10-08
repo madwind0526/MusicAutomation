@@ -34,5 +34,7 @@ export function createHiddenList(filePath) {
     all: read,
     add: (stems) => write((set) => new Set([...set, ...stems.filter((stem) => typeof stem === "string" && stem)])),
     clear: () => write(() => new Set()),
+    /** Forgets the marks of songs that no longer exist. */
+    remove: (stems) => write((set) => new Set([...set].filter((stem) => !stems.includes(stem)))),
   };
 }

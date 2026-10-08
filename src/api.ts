@@ -9,7 +9,7 @@ import type {
   QueuedSong,
   QueueSongRequest,
   SongLanguage,
-  StyleOption, HealthStatus, SystemStats, InstructionGenerateResult, InstructionKind, InstructionSettings, InstructionStatus, YoutubePlaylist } from "./types";
+  StyleOption, HealthStatus, SystemStats, InstructionGenerateResult, InstructionKind, InstructionSettings, InstructionStatus, YoutubePlaylist, RetentionPreview } from "./types";
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`/api${path}`, {
@@ -79,6 +79,9 @@ export const api = {
   getJobs: () => request<{ jobs: GenerationJob[] }>("/jobs"),
   cancelJob: (id: string) => request<{ job: GenerationJob }>(`/jobs/${encodeURIComponent(id)}/cancel`, { method: "POST" }),
   uploadJob: (id: string) => request<{ job: GenerationJob }>(`/jobs/${encodeURIComponent(id)}/upload`, { method: "POST" }),
+  clearFinishedJobs: () => request<{ removed: number }>("/jobs/clear-finished", { method: "POST" }),
+  retryFailedJobs: () => request<{ retried: number }>("/jobs/retry-failed", { method: "POST" }),
+  getRetention: (days: number) => request<RetentionPreview>(`/retention?days=${encodeURIComponent(String(days))}`),
   deleteJob: (id: string) => request<{ id: string }>(`/jobs/${encodeURIComponent(id)}`, { method: "DELETE" }),
   openJobFolder: (id: string) => request<{ folder: string }>(`/jobs/${encodeURIComponent(id)}/open-folder`, { method: "POST" }),
   retryJob: (id: string) => request<{ job: GenerationJob }>(`/jobs/${encodeURIComponent(id)}/retry`, { method: "POST" }),

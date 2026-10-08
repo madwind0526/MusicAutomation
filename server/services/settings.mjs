@@ -1,5 +1,6 @@
 import { chmod, mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { normalizeRetentionDays } from "./retention.mjs";
 import { fileURLToPath } from "node:url";
 import { envValue, loadEnvFile } from "../env.mjs";
 import { AFTER_UPLOAD_ACTIONS } from "./after-upload.mjs";
@@ -37,6 +38,10 @@ export const DEFAULT_SETTINGS = Object.freeze({
     // What happens to a song's video once it is on YouTube: keep | move | delete.
     afterUpload: "keep",
     moveFolder: "",
+    // How many days of songs, lyrics, styles and jobs to keep; older ones are deleted. -1 keeps everything.
+    retentionDays: 3,
+    // Deleting only starts once the user has saved the settings with this value in view.
+    retentionConfirmed: false,
     // Mark every upload as AI-generated music (YouTube's "AI use" label) and do not notify subscribers of each
     // new video: a batch of tracks would otherwise send them a burst of notifications.
     aiDisclosure: true,
@@ -145,6 +150,8 @@ export function normalizeSettings(input = {}) {
       categoryId: cleanString(youtubeInput.categoryId, DEFAULT_SETTINGS.youtube.categoryId),
       afterUpload: AFTER_UPLOAD_ACTIONS.includes(youtubeInput.afterUpload) ? youtubeInput.afterUpload : DEFAULT_SETTINGS.youtube.afterUpload,
       moveFolder: cleanString(youtubeInput.moveFolder),
+      retentionDays: normalizeRetentionDays(youtubeInput.retentionDays),
+      retentionConfirmed: youtubeInput.retentionConfirmed === true,
       aiDisclosure: typeof youtubeInput.aiDisclosure === "boolean" ? youtubeInput.aiDisclosure : DEFAULT_SETTINGS.youtube.aiDisclosure,
       notifySubscribers: typeof youtubeInput.notifySubscribers === "boolean" ? youtubeInput.notifySubscribers : DEFAULT_SETTINGS.youtube.notifySubscribers,
       accounts

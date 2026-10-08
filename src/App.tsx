@@ -22,6 +22,8 @@ const defaultSettings: AppSettings = {
   youtubePrivacyStatus: "private",
   afterUpload: "keep",
   moveFolder: "",
+  retentionDays: 3,
+  retentionConfirmed: false,
   youtubeAiDisclosure: true,
   youtubeNotifySubscribers: false,
   outputRoot: "",
@@ -135,6 +137,12 @@ export default function App() {
   const uploadJob = (id: string) => runJobAction(() => api.uploadJob(id));
   const deleteJob = (id: string) => runJobAction(() => api.deleteJob(id));
   const openJobFolder = (id: string) => runJobAction(() => api.openJobFolder(id));
+  // Clears the finished jobs from the list (the songs stay) and starts every failed job again.
+  const clearFinishedJobs = () => runJobAction(() => api.clearFinishedJobs());
+  const retryFailedJobs = () => runJobAction(async () => {
+    const result = await api.retryFailedJobs();
+    setNotice(result.retried ? `실패한 작업 ${result.retried}개를 다시 시작했습니다.` : "다시 시작할 실패한 작업이 없습니다.");
+  });
 
   /** Plays a song in the footer; asking for the song that is already loaded pauses or resumes it instead. */
   function playInFooter(song: LibrarySong, queue: LibrarySong[]) {
@@ -163,5 +171,5 @@ export default function App() {
     .filter((account) => account.connected && account.role)
     .map((account) => account.role as SongLanguage);
 
-  return <div className="app-shell"><Sidebar page={page} onPageChange={setPage} jobs={jobs} songyueOnline={health.songyue} /><main><Topbar title={titles[page]} health={health} stats={stats} />{page === "create" && <CreatePage settings={settings} onJobsCreated={addJobs} onOpenSettings={() => setPage("settings")} />}{page === "queue" && <QueuePage jobs={jobs} connectedRoles={connectedRoles} notice={notice} onCancel={cancelJob} onRetry={retryJob} onUpload={uploadJob} onDelete={deleteJob} onOpenFolder={openJobFolder} onPlay={playSong} />}{page === "library" && <LibraryPage focusStem={focusStem} onFocusHandled={() => setFocusStem("")} onJobsCreated={addJobs} jobs={jobs} settings={settings} playingSongId={playingSongId} playing={playing} onPlaySong={playInFooter} onSongFileChanged={() => setSongFileVersion((value) => value + 1)} />}{page === "settings" && <SettingsPage settings={settings} onChange={setSettings} />}{player && <PlayerBar request={player} audioRef={audioRef} version={songFileVersion} onIndexChange={changeFooterSong} onPlayingChange={setPlaying} onClose={() => { setPlayer(null); setPlaying(false); }} />}</main><FolderPickerHost /></div>;
+  return <div className="app-shell"><Sidebar page={page} onPageChange={setPage} jobs={jobs} songyueOnline={health.songyue} /><main><Topbar title={titles[page]} health={health} stats={stats} />{page === "create" && <CreatePage settings={settings} onJobsCreated={addJobs} onOpenSettings={() => setPage("settings")} />}{page === "queue" && <QueuePage jobs={jobs} connectedRoles={connectedRoles} notice={notice} onCancel={cancelJob} onRetry={retryJob} onUpload={uploadJob} onDelete={deleteJob} onOpenFolder={openJobFolder} onPlay={playSong} onRefresh={refreshJobs} onClearFinished={clearFinishedJobs} onRetryFailed={retryFailedJobs} />}{page === "library" && <LibraryPage focusStem={focusStem} onFocusHandled={() => setFocusStem("")} onJobsCreated={addJobs} jobs={jobs} settings={settings} playingSongId={playingSongId} playing={playing} onPlaySong={playInFooter} onSongFileChanged={() => setSongFileVersion((value) => value + 1)} />}{page === "settings" && <SettingsPage settings={settings} onChange={setSettings} />}{player && <PlayerBar request={player} audioRef={audioRef} version={songFileVersion} onIndexChange={changeFooterSong} onPlayingChange={setPlaying} onClose={() => { setPlayer(null); setPlaying(false); }} />}</main><FolderPickerHost /></div>;
 }

@@ -29,6 +29,7 @@ import { applyAfterUpload } from "./services/after-upload.mjs";
 import { updateLibrarySong } from "./services/library-edit.mjs";
 import { uploadLibrarySong, youtubeMetadata } from "./services/library-upload.mjs";
 import { createHiddenList } from "./services/library-hidden.mjs";
+import { applyRetention, findExpired, normalizeRetentionDays } from "./services/retention.mjs";
 import { resolveInstrumentalLora } from "./songyue/request.mjs";
 import { createUploadRegistry } from "./services/upload-registry.mjs";
 import { buildRegenerationRequest, detectTrack } from "./services/regenerate.mjs";
@@ -336,6 +337,78 @@ async function handleLibraryHideAll(response) {
 async function handleLibraryShowAll(response) {
   await hiddenSongs.clear();
   sendJson(response, 200, { hidden: 0 });
+}
+
+// What the retention setting covers: the songs of the output and archive folders and the finished jobs.
+async function retentionTargets(settings) {
+  const { songs } = await readAllSongs(settings);
+  return { songs, jobs: jobManager.list().filter((job) => ["completed", "failed", "cancelled"].includes(job.status)) };
+}
+
+// How much the retention setting would delete right now, for the settings page to show before it is saved.
+async function handleRetentionPreview(url, response) {
+  const settings = await settingsService.load();
+  // The page asks about the number typed in the field, which is not saved yet.
+  const asked = url.searchParams.get("days");
+  const days = asked === null ? settings.youtube.retentionDays : normalizeRetentionDays(asked);
+  const found = findExpired({ ...(await retentionTargets(settings)), days });
+  // Songs that never reached YouTube are the ones that cannot be made again, so the page counts them separately.
+  const uploads = await uploadRegistry.all();
+  const notUploaded = found.songs.filter((song) => !uploads[song.stem]).length;
+  sendJson(response, 200, { days, confirmed: settings.youtube.retentionConfirmed === true, songs: found.songs.length, notUploaded, jobs: found.jobs.length, cutoff: found.cutoff ?? "" });
+}
+
+let retentionRunning = false;
+
+// Deletes songs (audio, lyric and style files, in the output folder and the archive folder), library hidden marks
+// and finished jobs older than the retention setting. Does nothing for -1 or until the settings were saved once.
+async function runRetention() {
+  if (retentionRunning) return null;
+  retentionRunning = true;
+  try {
+    const settings = await settingsService.load();
+    const { retentionDays: days, retentionConfirmed } = settings.youtube;
+    if (!retentionConfirmed || days < 0) return null;
+    const result = await applyRetention({
+      days,
+      ...(await retentionTargets(settings)),
+      deleteSong: async (song) => Boolean(await deleteLibrarySong({ id: song.id, outputRoot: song.root })),
+      removeJob: (id) => jobManager.remove(id) === true,
+      forget: (stems) => hiddenSongs.remove(stems),
+    });
+    if (result.songs || result.jobs || result.failed) {
+      console.log(`[retention] kept since ${result.cutoff}: deleted ${result.songs} songs, ${result.jobs} jobs, ${result.failed} failed`);
+    }
+    return result;
+  } catch (error) {
+    console.warn(`[retention] ${error instanceof Error ? error.message : error}`);
+    return null;
+  } finally {
+    retentionRunning = false;
+  }
+}
+
+// Clears the finished jobs from the queue page. Only the list: the songs stay in the library.
+async function handleClearFinishedJobs(response) {
+  let removed = 0;
+  for (const job of jobManager.list()) {
+    if (["completed", "failed", "cancelled"].includes(job.status) && jobManager.remove(job.id) === true) removed += 1;
+  }
+  sendJson(response, 200, { removed });
+}
+
+// Starts every failed job again. The failed record is dropped once its replacement is queued, so pressing the button
+// twice does not start the same song twice.
+async function handleRetryFailedJobs(response) {
+  let retried = 0;
+  for (const job of jobManager.list()) {
+    if (job.status !== "failed") continue;
+    if (jobManager.retry(job.id)) {
+      jobManager.remove(job.id);
+      retried += 1;
+    }
+  }
+  sendJson(response, 202, { retried });
 }
 
 // Uploads one library song to the channel of its track and then moves it like an automatic upload does.
@@ -920,6 +993,9 @@ const server = createServer(async (request, response) => {
     if (pathname === "/api/jobs" && method === "GET") {
       return sendJson(response, 200, { jobs: jobManager.list().map(toClientJob) });
     }
+    if (pathname === "/api/jobs/clear-finished" && method === "POST") return await handleClearFinishedJobs(response);
+    if (pathname === "/api/jobs/retry-failed" && method === "POST") return await handleRetryFailedJobs(response);
+    if (pathname === "/api/retention" && method === "GET") return await handleRetentionPreview(url, response);
     const jobCancel = /^\/api\/jobs\/([^/]+)\/cancel$/.exec(pathname);
     if (jobCancel && method === "POST") return await handleCancelJob(decodeURIComponent(jobCancel[1]), response);
     const jobUpload = /^\/api\/jobs\/([^/]+)\/upload$/.exec(pathname);
@@ -953,6 +1029,9 @@ const server = createServer(async (request, response) => {
 });
 
 server.listen(PORT, "127.0.0.1", () => {
+  // Old songs and jobs are cleaned up once now and then every hour.
+  void runRetention();
+  setInterval(() => void runRetention(), 60 * 60 * 1000).unref();
   console.log(`[music-automation] API server on http://127.0.0.1:${PORT}`);
   console.log(`[music-automation] .env: ${env.loaded ? env.file : "not found (using settings and environment)"}`);
   console.log(`[music-automation] output root: ${process.env.MUSIC_OUTPUT_ROOT || defaultOutputRoot()}`);

@@ -831,6 +831,8 @@ async function handleSaveSettings(request, response) {
   }
   const saved = await settingsService.save(fromClientSettings(body));
   sendJson(response, 200, toClientSettings(saved));
+  // The retention setting takes effect now instead of at the next hourly run.
+  void runRetention();
 }
 
 function oauthClient() {

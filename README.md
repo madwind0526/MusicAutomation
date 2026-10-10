@@ -10,7 +10,7 @@ SongYUE2로 음악을 만들고, 표지를 입혀 mp4로 합성하고, 트랙별
 | 4311 | SongYUE2 API | **다른 프로젝트**. 이 앱은 HTTP로만 호출하며 절대 죽이지 않습니다 |
 | 4312 | MusicAutomation API | Vite 개발 서버가 `/api`를 여기로 프록시 |
 | 5181 | MusicAutomation UI | `http://127.0.0.1:5181` |
-| 8190 | ComfyUI | SongYUE2가 띄운 것을 앨범 표지 제작에 씁니다 |
+| 8190 | ComfyUI | SongYUE2가 띄운 것을 앨범 표지 제작에 씁니다(v0.39 이상, SongYUE2가 `--use-ck-attention`으로 켭니다) |
 
 포트는 `C:\Claude\PORTS.md`에서 중앙 관리합니다. 변경 시 그 표를 먼저 고칩니다.
 

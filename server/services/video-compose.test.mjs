@@ -147,3 +147,24 @@ test("연주곡만 만들 때는 가사 없이 그림을 정한다", async () =>
   assert.equal(made[0].instrumental, true);
   assert.equal(made[0].lyrics, "");
 });
+
+test("설정에서 고른 앨범 그림 모델이 그림을 만들 때의 환경으로 전달된다", async () => {
+  const seen = [];
+  const make = (model) => createVideoComposer({
+    getLlm: async () => null,
+    getComfyModel: async () => model,
+    env: { COMFYUI_URL: "http://c" },
+    makeCover: async (input) => {
+      seen.push(input.env);
+      return { buffer: Buffer.from("x"), source: "comfy", notes: [], plan: { queries: ["q"], scene: "s" } };
+    },
+    buildVideo: async ({ cover }) => ({ source: cover.source }),
+    remove: async () => {},
+  });
+  const cover = { group: "g-model", title: "t", lyrics: "[Verse]\nEnglish words here", style: "s" };
+  await make("qwen21")({ audioPath: "a", outputPath: "o", job: setJob("j1", "ko", cover), sequence: 1 });
+  await make("auto")({ audioPath: "a", outputPath: "o", job: setJob("j2", "ko", { ...cover, group: "g-auto" }), sequence: 1 });
+  assert.equal(seen[0].COVER_COMFY_MODEL, "qwen21");
+  assert.equal(seen[0].COMFYUI_URL, "http://c", "다른 환경값은 그대로 둔다");
+  assert.equal(seen[1].COVER_COMFY_MODEL, undefined, "자동이면 환경값을 건드리지 않는다");
+});

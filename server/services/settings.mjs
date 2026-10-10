@@ -1,6 +1,7 @@
 import { chmod, mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { normalizeRetentionDays } from "./retention.mjs";
+import { normalizeCoverModel } from "./cover-art.mjs";
 import { fileURLToPath } from "node:url";
 import { envValue, loadEnvFile } from "../env.mjs";
 import { AFTER_UPLOAD_ACTIONS } from "./after-upload.mjs";
@@ -137,6 +138,8 @@ export function normalizeSettings(input = {}) {
     outputRoot: cleanString(input.outputRoot, DEFAULT_SETTINGS.outputRoot),
     instrumentalLoras: normalizeInstrumentalLoras(input.instrumentalLoras),
     instruction: normalizeInstructionSettings(input.instruction),
+    // The ComfyUI model that makes the album picture: auto, zimage, krea2 or qwen21.
+    coverModel: normalizeCoverModel(input.coverModel),
     llm: {
       provider,
       endpoint: cleanString(llmInput.endpoint),
@@ -296,6 +299,7 @@ export class SettingsService {
       outputRoot: current.outputRoot,
       instrumentalLoras: current.instrumentalLoras,
       instruction: current.instruction,
+      coverModel: current.coverModel,
       llm: current.llm,
       youtube: { ...current.youtube, accounts }
     });

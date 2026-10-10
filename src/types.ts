@@ -271,6 +271,8 @@ export interface AppSettings {
   /** What to do with a song's video once it is on YouTube. */
   afterUpload: AfterUploadAction;
   moveFolder: string;
+  /** The ComfyUI model that makes the album picture. */
+  coverModel: CoverModelChoice;
   /** Days of songs and jobs to keep; older ones are deleted. -1 keeps everything. */
   retentionDays: number;
   /** False until the settings were saved once: nothing is deleted before the user has seen the value. */
@@ -349,6 +351,13 @@ export interface Library {
   /** Songs cleared from the list that are still on disk. */
   hiddenCount?: number;
   songs: LibrarySong[];
+}
+
+export type CoverModelChoice = "auto" | "zimage" | "krea2" | "qwen21";
+
+export interface CoverModelStatus {
+  comfyRunning: boolean;
+  models: { id: Exclude<CoverModelChoice, "auto">; label: string; available: boolean; reason: string }[];
 }
 
 export interface RetentionPreview {

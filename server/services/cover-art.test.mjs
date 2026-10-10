@@ -8,6 +8,8 @@ import {
   fetchPhoto,
   findCoverImage,
   generateComfyImage,
+  listComfyModels,
+  normalizeCoverModel,
   graphicColors,
   imageExtension,
   pickPhoto,
@@ -182,4 +184,109 @@ test("장면이 비거나 영어가 아니면 검색어로 장면을 만든다",
   const client = { complete: async () => '{"queries":["rainy window night","empty street lamp","quiet harbor"],"scene":"새벽 거리의 편의점"}' };
   const plan = await planCover({ title: "제목", lyrics: "가사", style: "ballad" }, client);
   assert.equal(plan.scene, "rainy window night, empty street lamp.");
+});
+
+// ---------- the model chosen in the settings ----------
+
+const option = (node, field, names) => ({ [node]: { input: { required: { [field]: [names] } } } });
+
+const qwen21Info = (extra = {}) => ({
+  ...option("UNETLoader", "unet_name", ["Krea\\krea2_turbo_fp8_scaled.safetensors", "Qwen\\qwen_image_2.1_int8_convrot.safetensors", "Qwen\\qwen_image_2.1_turbo_int8_convrot.safetensors"]),
+  ...option("CLIPLoader", "clip_name", ["Qwen\\qwen3vl_8b_int8_convrot.safetensors", "Qwen\\qwen3vl_4b_fp8_scaled.safetensors"]),
+  ...option("VAELoader", "vae_name", ["qwen\\qwen_image_2.1_vae_bf16.safetensors", "qwen\\qwen_image_vae.safetensors"]),
+  TextEncodeQwenImage21: { input: { required: {} } },
+  ...extra,
+});
+
+test("앨범 그림 모델은 알려진 선택만 받고 그 밖은 자동이다", () => {
+  for (const choice of ["auto", "zimage", "krea2", "qwen21"]) assert.equal(normalizeCoverModel(choice), choice);
+  for (const bad of [undefined, "", "qwen", "flux2", "KREA2", 5, null]) assert.equal(normalizeCoverModel(bad), "auto");
+});
+
+test("Qwen Image 2.1 은 2.1 전용 노드와 파일이 모두 있어야 고른다", () => {
+  const found = COMFY_PROFILES.qwen21.pick(qwen21Info());
+  assert.equal(found.unet, "Qwen\\qwen_image_2.1_int8_convrot.safetensors", "터보가 아닌 본 모델을 먼저 쓴다");
+  assert.equal(found.clip, "Qwen\\qwen3vl_8b_int8_convrot.safetensors");
+  assert.equal(found.vae, "qwen\\qwen_image_2.1_vae_bf16.safetensors");
+  assert.equal(found.turbo, false);
+
+  const withoutNode = qwen21Info();
+  delete withoutNode.TextEncodeQwenImage21;
+  assert.equal(COMFY_PROFILES.qwen21.pick(withoutNode), null, "전용 노드가 없는 ComfyUI 는 쓸 수 없다");
+  assert.equal(COMFY_PROFILES.qwen21.pick(qwen21Info(option("VAELoader", "vae_name", ["qwen\\qwen_image_vae.safetensors"]))), null, "2.1 전용 VAE 가 없으면 쓸 수 없다");
+});
+
+test("본 모델이 없고 터보만 있으면 터보를 짧은 스텝으로 쓴다", () => {
+  const info = qwen21Info(option("UNETLoader", "unet_name", ["Qwen\\qwen_image_2.1_turbo_int8_convrot.safetensors"]));
+  const models = COMFY_PROFILES.qwen21.pick(info);
+  assert.equal(models.turbo, true);
+  assert.equal(COMFY_PROFILES.qwen21.build({ models, prompt: "p", seed: 1, width: 1280, height: 1280 })[6].inputs.steps, 8);
+});
+
+test("Qwen Image 2.1 워크플로는 공식 템플릿의 스텝, cfg, 인코딩 노드를 쓴다", () => {
+  const models = { unet: "u", clip: "c", vae: "v", turbo: false };
+  const flow = COMFY_PROFILES.qwen21.build({ models, prompt: "a prompt", seed: 7, width: 1280, height: 1280 });
+  assert.equal(flow[2].inputs.type, "qwen_image");
+  assert.equal(flow[4].class_type, "TextEncodeQwenImage21");
+  assert.equal(flow[4].inputs.prompt, "a prompt");
+  assert.deepEqual(flow[6].inputs.negative, ["4", 1]);
+  assert.equal(flow[6].inputs.steps, 25);
+  assert.equal(flow[6].inputs.cfg, 1);
+  assert.equal(flow[6].inputs.sampler_name, "euler");
+  assert.deepEqual(flow[5].inputs, { width: 1280, height: 1280, batch_size: 1 });
+});
+
+// A ComfyUI that answers object_info and runs a prompt, recording which workflow it was given.
+function fakeComfy(info, { alive = true } = {}) {
+  const posted = [];
+  const fetchImpl = async (url, init = {}) => {
+    const address = String(url);
+    if (address.includes("/system_stats")) return { ok: alive, json: async () => ({}) };
+    const node = /object_info\/(\w+)/.exec(address)?.[1];
+    if (node) return { ok: Boolean(info[node]), json: async () => ({ [node]: info[node] }) };
+    if (address.endsWith("/prompt")) {
+      posted.push(JSON.parse(init.body).prompt);
+      return { ok: true, json: async () => ({ prompt_id: "p1" }) };
+    }
+    if (address.includes("/history/")) return { ok: true, json: async () => ({ p1: { status: { completed: true }, outputs: { 9: { images: [{ filename: "a.png" }] } } } }) };
+    if (address.includes("/view")) return { ok: true, arrayBuffer: async () => new Uint8Array([1, 2, 3]).buffer };
+    throw new Error("unexpected " + address);
+  };
+  return { posted, fetchImpl };
+}
+
+test("고른 모델이 있으면 자동 순서와 상관없이 그 모델의 워크플로로 그린다", async () => {
+  const { posted, fetchImpl } = fakeComfy(qwen21Info());
+  const image = await generateComfyImage({ endpoint: "http://c", prompt: "p", seed: 1, model: "qwen21", fetchImpl, sleep: async () => {} });
+  assert.ok(image);
+  assert.equal(posted[0][4].class_type, "TextEncodeQwenImage21");
+});
+
+test("고른 모델을 쓸 수 없으면 자동 순서의 다른 모델로 그린다", async () => {
+  const withoutNode = qwen21Info();
+  delete withoutNode.TextEncodeQwenImage21;
+  const { posted, fetchImpl } = fakeComfy(withoutNode);
+  const image = await generateComfyImage({ endpoint: "http://c", prompt: "p", seed: 1, model: "qwen21", fetchImpl, sleep: async () => {} });
+  assert.ok(image, "그림은 그려진다");
+  assert.equal(posted[0][2].inputs.type, "krea2", "Qwen 2.1 대신 Krea2 로 그린다");
+});
+
+test("모델 목록은 쓸 수 있는지와 못 쓰는 이유를 알려 준다", async () => {
+  const withoutNode = qwen21Info();
+  delete withoutNode.TextEncodeQwenImage21;
+  const { fetchImpl } = fakeComfy(withoutNode);
+  const status = await listComfyModels({ endpoint: "http://c", fetchImpl });
+  assert.equal(status.comfyRunning, true);
+  assert.deepEqual(status.models.map((model) => [model.id, model.available]), [["zimage", false], ["krea2", true], ["qwen21", false]]);
+  assert.match(status.models.find((model) => model.id === "qwen21").reason, /TextEncodeQwenImage21.*업데이트/);
+  assert.match(status.models.find((model) => model.id === "zimage").reason, /모델 파일이 ComfyUI에 없습니다/);
+
+  const ready = await listComfyModels({ endpoint: "http://c", fetchImpl: fakeComfy(qwen21Info()).fetchImpl });
+  assert.equal(ready.models.find((model) => model.id === "qwen21").available, true);
+});
+
+test("ComfyUI 가 꺼져 있으면 모든 모델이 쓸 수 없고 이유가 꺼져 있음이다", async () => {
+  const status = await listComfyModels({ endpoint: "http://c", fetchImpl: async () => { throw new Error("refused"); } });
+  assert.equal(status.comfyRunning, false);
+  assert.ok(status.models.every((model) => !model.available && /꺼져/.test(model.reason)));
 });

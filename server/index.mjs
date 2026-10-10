@@ -31,6 +31,7 @@ import { uploadLibrarySong, youtubeMetadata } from "./services/library-upload.mj
 import { createHiddenList } from "./services/library-hidden.mjs";
 import { applyRetention, findExpired, normalizeRetentionDays } from "./services/retention.mjs";
 import { generateAlbumFromReferences } from "./services/album-reference.mjs";
+import { listComfyModels } from "./services/cover-art.mjs";
 import { resolveInstrumentalLora } from "./songyue/request.mjs";
 import { createUploadRegistry } from "./services/upload-registry.mjs";
 import { buildRegenerationRequest, detectTrack } from "./services/regenerate.mjs";
@@ -225,6 +226,7 @@ function optionalLlmClient(settings) {
 
 const composeSongVideo = createVideoComposer({
   getLlm: async () => optionalLlmClient(await settingsService.load()),
+  getComfyModel: async () => (await settingsService.load()).coverModel,
   env: process.env,
   ffmpeg: ffmpegPath,
 });
@@ -539,7 +541,7 @@ async function handleLibraryCover(id, response) {
       seed: Date.now() % 2147483647,
       artStyle: await instructionService.pickAlbum().catch(() => undefined),
       llm: optionalLlmClient(settings),
-      env: process.env,
+      env: settings.coverModel && settings.coverModel !== "auto" ? { ...process.env, COVER_COMFY_MODEL: settings.coverModel } : process.env,
       ffmpeg: ffmpegPath,
     });
     try {
@@ -1005,6 +1007,7 @@ const server = createServer(async (request, response) => {
     if (pathname === "/api/jobs/clear-finished" && method === "POST") return await handleClearFinishedJobs(response);
     if (pathname === "/api/jobs/retry-failed" && method === "POST") return await handleRetryFailedJobs(response);
     if (pathname === "/api/retention" && method === "GET") return await handleRetentionPreview(url, response);
+    if (pathname === "/api/cover-models" && method === "GET") return sendJson(response, 200, await listComfyModels({ endpoint: process.env.COMFYUI_URL || "http://127.0.0.1:8190" }));
     const jobCancel = /^\/api\/jobs\/([^/]+)\/cancel$/.exec(pathname);
     if (jobCancel && method === "POST") return await handleCancelJob(decodeURIComponent(jobCancel[1]), response);
     const jobUpload = /^\/api\/jobs\/([^/]+)\/upload$/.exec(pathname);

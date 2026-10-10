@@ -209,6 +209,30 @@ export const COMFY_PROFILES = Object.freeze({
       10: { class_type: "PreviewImage", inputs: { images: ["9", 0] } },
     }),
   },
+  // Qwen-Image 2.1: its own text encoder (Qwen3-VL 8B), its own 4-channel VAE and a dedicated text-encode node that
+  // ComfyUI only has in newer versions, so a ComfyUI without that node cannot run it. Steps, cfg and sampler are the
+  // ones of ComfyUI's template (25 steps, cfg 1, euler); the turbo checkpoint is a fallback and needs far fewer steps.
+  qwen21: {
+    label: "Qwen Image 2.1",
+    requiresNode: "TextEncodeQwenImage21",
+    pick: (info) => {
+      if (!info?.TextEncodeQwenImage21) return null;
+      const units = optionsOf(info, "UNETLoader", "unet_name");
+      const turbo = !first(units, [/qwen_image_2\.1_int8_convrot/i, /qwen_image_2\.1_bf16/i]);
+      const unet = first(units, [/qwen_image_2\.1_int8_convrot/i, /qwen_image_2\.1_bf16/i, /qwen_image_2\.1_turbo_int8_convrot/i, /qwen_image_2\.1_turbo_bf16/i]);
+      const clip = first(optionsOf(info, "CLIPLoader", "clip_name"), [/qwen3vl_8b_int8_convrot/i, /qwen3vl_8b_fp8_scaled/i, /qwen3vl_8b_bf16/i]);
+      const vae = first(optionsOf(info, "VAELoader", "vae_name"), [/qwen_image_2\.1_vae_bf16/i]);
+      return unet && clip && vae ? { unet, clip, vae, turbo } : null;
+    },
+    build: ({ models, prompt, seed, width, height }) => ({
+      ...loaders(models, "qwen_image"),
+      4: { class_type: "TextEncodeQwenImage21", inputs: { clip: ["2", 0], vae: ["3", 0], prompt, negative_prompt: "", resolution: 1024 } },
+      5: { class_type: "EmptyLatentImage", inputs: { width, height, batch_size: 1 } },
+      6: { class_type: "KSampler", inputs: { model: ["1", 0], seed, steps: models.turbo ? 8 : 25, cfg: 1, sampler_name: "euler", scheduler: "simple", positive: ["4", 0], negative: ["4", 1], latent_image: ["5", 0], denoise: 1.0 } },
+      7: { class_type: "VAEDecode", inputs: { samples: ["6", 0], vae: ["3", 0] } },
+      8: { class_type: "PreviewImage", inputs: { images: ["7", 0] } },
+    }),
+  },
   // Z-Image Turbo: the older model SongYUE2 uses for its own covers.
   zimage: {
     label: "Z-Image Turbo",
@@ -233,6 +257,45 @@ export const COMFY_PROFILES = Object.freeze({
 
 // Newest and fastest first; the first one whose files are installed is used.
 export const COMFY_AUTO_ORDER = Object.freeze(["krea2", "flux2", "qwen", "zimage"]);
+
+/** The models the settings page offers for the album picture. "auto" is the order above. */
+export const COVER_MODEL_CHOICES = Object.freeze(["auto", "zimage", "krea2", "qwen21"]);
+
+/** A saved choice that is not one of the offered models is "auto". */
+export function normalizeCoverModel(value) {
+  return COVER_MODEL_CHOICES.includes(value) ? value : "auto";
+}
+
+// What the profiles need to find among ComfyUI's loaders; the Qwen 2.1 profile also needs its own node.
+const INFO_NODES = ["UNETLoader", "CLIPLoader", "VAELoader", "TextEncodeQwenImage21"];
+
+async function readComfyInfo({ endpoint, fetchImpl }) {
+  const entries = await Promise.all(INFO_NODES.map((node) => fetchImpl(`${endpoint}/object_info/${node}`).then((response) => (response.ok ? response.json() : {}), () => ({}))));
+  return Object.assign({}, ...entries);
+}
+
+/**
+ * Which of the offered models can run on this ComfyUI right now, with the reason when one cannot, so the settings page
+ * can say so instead of the pictures quietly coming out of another model.
+ */
+export async function listComfyModels({ endpoint, fetchImpl = globalThis.fetch }) {
+  const alive = await fetchImpl(`${endpoint}/system_stats`, { signal: AbortSignal.timeout(2500) }).then((response) => response.ok, () => false);
+  const models = [];
+  const info = alive ? await readComfyInfo({ endpoint, fetchImpl }) : {};
+  for (const name of COVER_MODEL_CHOICES) {
+    if (name === "auto") continue;
+    const profile = COMFY_PROFILES[name];
+    let reason = "";
+    if (!alive) reason = "ComfyUI가 꺼져 있습니다.";
+    else if (!profile.pick(info)) {
+      reason = profile.requiresNode && !info[profile.requiresNode]
+        ? `설치된 ComfyUI에 ${profile.label}용 노드(${profile.requiresNode})가 없습니다. ComfyUI를 업데이트해 주세요.`
+        : `${profile.label} 모델 파일이 ComfyUI에 없습니다.`;
+    }
+    models.push({ id: name, label: profile.label, available: !reason, reason });
+  }
+  return { comfyRunning: alive, models };
+}
 
 export function buildComfyPrompt(scene, style, artStyle) {
   const styleWords = asciiOnly(style).replace(/\b(?:male|female)\b|\bvocals?\b|\bsingers?\b|\bduet\b/gi, " ").replace(/\s{2,}/g, " ").trim().slice(0, 160);
@@ -262,14 +325,16 @@ export async function generateComfyImage({ endpoint, prompt, seed, model = "auto
   const alive = await fetchImpl(`${endpoint}/system_stats`, { signal: AbortSignal.timeout(2500) }).then((response) => response.ok, () => false);
   if (!alive) return null;
 
-  const info = Object.assign({}, ...(await Promise.all(["UNETLoader", "CLIPLoader", "VAELoader"].map((node) => json(`${endpoint}/object_info/${node}`).catch(() => ({}))))));
-  const candidates = model === "auto" ? COMFY_AUTO_ORDER : [model];
+  const info = await readComfyInfo({ endpoint, fetchImpl });
+  // A chosen model that this ComfyUI cannot run falls back to the usual order, so the album still gets a picture.
+  const candidates = model === "auto" || !COMFY_PROFILES[model] ? COMFY_AUTO_ORDER : [model, ...COMFY_AUTO_ORDER.filter((name) => name !== model)];
   let chosen = null;
   for (const name of candidates) {
     const profile = COMFY_PROFILES[name];
     const models = profile?.pick(info);
     if (models) {
       chosen = { profile, models };
+      if (model !== "auto" && name !== model) console.warn(`[cover] ${COMFY_PROFILES[model]?.label ?? model} 을(를) 쓸 수 없어 ${profile.label} 으로 그립니다.`);
       break;
     }
   }

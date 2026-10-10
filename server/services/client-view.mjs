@@ -24,6 +24,7 @@ export function toClientSettings(settings, env = process.env) {
     songyueApiUrl: settings.songYueApiUrl,
     llmProvider: settings.llm.provider,
     llmModel: settings.llm.model,
+    coverModel: settings.coverModel ?? "auto",
     llmApiKey: "",
     llmApiKeyStored: Boolean(settings.llm.apiKey),
     llmBaseUrl: settings.llm.endpoint,
@@ -59,6 +60,7 @@ export function fromClientSettings(input = {}) {
     outputRoot: input.outputRoot,
     instrumentalLoras: input.instrumentalLoras,
     instruction: input.instruction,
+    coverModel: input.coverModel,
     llm: {
       provider: PROVIDER_TO_SERVER[input.llmProvider] ?? "none",
       endpoint: input.llmBaseUrl,

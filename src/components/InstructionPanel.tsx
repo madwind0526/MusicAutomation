@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { LoaderCircle, Sparkles } from "lucide-react";
 import { api } from "../api";
-import type { InstructionItemSettings, InstructionKind, InstructionSettings, InstructionStatus, Season } from "../types";
+import type { CoverModelChoice, CoverModelStatus, InstructionItemSettings, InstructionKind, InstructionSettings, InstructionStatus, Season } from "../types";
 import { INSTRUCTION_KINDS, INSTRUCTION_LABELS, SEASONS, SEASON_LABELS } from "../types";
 import { parseMonthRanges, seasonForMonth } from "../lib/seasons";
 
@@ -34,8 +34,11 @@ type Message = { text: string; error: boolean };
  * The settings of what a random song is drawn from: the season, and five lists (style, vocal, mood, genre, album look).
  * Each list is a markdown file the user can edit or have the LLM write here from a request and a count.
  */
-export function InstructionPanel({ value, onChange }: {
+export function InstructionPanel({ value, onChange, coverModel, onCoverModelChange }: {
   value: InstructionSettings;
+  /** The ComfyUI model that draws the album picture, chosen next to the album look list. */
+  coverModel: CoverModelChoice;
+  onCoverModelChange: (model: CoverModelChoice) => void;
   /** An update function, so a list that finishes writing later does not overwrite what was typed meanwhile. */
   onChange: (update: (current: InstructionSettings) => InstructionSettings) => void;
 }) {
@@ -44,6 +47,12 @@ export function InstructionPanel({ value, onChange }: {
   const [messages, setMessages] = useState<Partial<Record<InstructionKind, Message>>>({});
   const [lists, setLists] = useState<Partial<Record<InstructionKind, string[]>>>({});
   const [opened, setOpened] = useState<Partial<Record<InstructionKind, boolean>>>({});
+
+  const [models, setModels] = useState<CoverModelStatus | null>(null);
+  useEffect(() => {
+    api.getCoverModels().then(setModels).catch(() => setModels(null));
+  }, []);
+  const chosenModel = models?.models.find((model) => model.id === coverModel);
 
   const loadStatus = useCallback(() => {
     api.getInstruction().then(setStatus).catch(() => setStatus(null));
@@ -159,6 +168,20 @@ export function InstructionPanel({ value, onChange }: {
           </button>
         </div>
         {message && <p className={`instruction-message${message.error ? " error" : ""}`}>{message.text}</p>}
+        {kind === "album" && <label className="cover-model-field">
+          <span>앨범 그림을 만드는 ComfyUI 모델</span>
+          <select value={coverModel} onChange={(event) => onCoverModelChange(event.target.value as CoverModelChoice)} aria-label="앨범 그림 모델">
+            <option value="auto">자동 (Krea2 → FLUX.2 → Qwen → Z-Image 순서로 쓸 수 있는 것)</option>
+            {(models?.models ?? [
+              { id: "zimage", label: "Z-Image Turbo", available: true, reason: "" },
+              { id: "krea2", label: "Krea 2 Turbo", available: true, reason: "" },
+              { id: "qwen21", label: "Qwen Image 2.1", available: true, reason: "" },
+            ]).map((model) => <option key={model.id} value={model.id}>{model.label}{model.available ? "" : " (지금은 쓸 수 없음)"}</option>)}
+          </select>
+          {chosenModel && !chosenModel.available && <small className="field-warn">{chosenModel.reason} 그동안은 쓸 수 있는 다른 모델로 그립니다.</small>}
+          {models && !models.comfyRunning && <small className="field-warn">ComfyUI가 꺼져 있어 지금은 모델 상태를 알 수 없습니다.</small>}
+          <small>저장하면 다음 곡의 그림부터 이 모델로 그립니다. 서버를 다시 시작하지 않아도 됩니다.</small>
+        </label>}
         <details onToggle={(e) => {
           const open = (e.currentTarget as HTMLDetailsElement).open;
           setOpened((current) => ({ ...current, [kind]: open }));

@@ -89,13 +89,16 @@ const MAX_KEPT_SET_COVERS = 60;
  * Japanese lyric, or an instrumental's empty one - so every track gets the same scene. Only the last
  * few dozen pictures are kept in memory.
  */
-export function createVideoComposer({ getLlm, env, ffmpeg = "ffmpeg", makeCover = makeSongCover, buildVideo = buildSongVideo, remove = rm }) {
+export function createVideoComposer({ getLlm, getComfyModel, env, ffmpeg = "ffmpeg", makeCover = makeSongCover, buildVideo = buildSongVideo, remove = rm }) {
   const setCovers = new Map();
   const setPlans = new Map();
   const jobPlans = new WeakMap();
 
   return async function composeSongVideo({ audioPath, outputPath, job, sequence }) {
     const llm = await getLlm();
+    // The model chosen in the settings is read for every song, so a change applies to the next picture without a restart.
+    const comfyModel = await getComfyModel?.();
+    const coverEnv = comfyModel && comfyModel !== "auto" ? { ...env, COVER_COMFY_MODEL: comfyModel } : env;
     const set = job.meta?.cover;
     const setLyrics = String(set?.lyrics ?? "");
     const input = set?.group
@@ -122,7 +125,7 @@ export function createVideoComposer({ getLlm, env, ffmpeg = "ffmpeg", makeCover 
         seed: coverSeed(set?.group ?? job.id, sequence),
         plan: set?.group ? setPlans.get(set.group) : jobPlans.get(job),
         llm,
-        env,
+        env: coverEnv,
         ffmpeg,
       });
       if (key) {

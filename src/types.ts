@@ -234,6 +234,9 @@ export interface InstructionStatus {
 }
 
 export interface InstructionGenerateResult {
+  /** Set when the list was made from the pictures in the reference folder: how many, and how many were looked at this time. */
+  pictures?: number;
+  analyzed?: number;
   kind: InstructionKind;
   file: string;
   count: number;

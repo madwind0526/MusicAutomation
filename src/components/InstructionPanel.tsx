@@ -68,12 +68,12 @@ export function InstructionPanel({ value, onChange }: {
   async function generate(kind: InstructionKind) {
     const item = value.items[kind];
     setBusy(kind);
-    setMessage(kind, { text: "만드는 중입니다. 개수가 많으면 1분 넘게 걸릴 수 있습니다.", error: false });
+    setMessage(kind, { text: kind === "album" ? "만드는 중입니다. instruction\\album-cover 폴더에 그림이 있으면 분석하는 데 처음에는 몇 분 걸립니다." : "만드는 중입니다. 개수가 많으면 1분 넘게 걸릴 수 있습니다.", error: false });
     try {
       const result = await api.generateInstruction(kind, { text: item.text, count: item.count, file: item.file, instruction: value });
       changeItem(kind, { file: result.file });
       setMessage(kind, {
-        text: `${result.count}개를 instruction\\${result.file}에 저장했습니다.${result.shortBy ? ` (요청한 ${result.requested}개 중 ${result.shortBy}개는 만들지 못했습니다)` : ""}`,
+        text: `${result.pictures ? `그림 ${result.pictures}장(이번에 분석한 것 ${result.analyzed ?? 0}장)을 보고 ` : ""}${result.count}개를 instruction\\${result.file}에 저장했습니다.${result.shortBy ? ` (요청한 ${result.requested}개 중 ${result.shortBy}개는 만들지 못했습니다)` : ""}`,
         error: false,
       });
       setLists((current) => ({ ...current, [kind]: result.items }));

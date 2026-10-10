@@ -95,11 +95,14 @@ export function createLlmClient(config, fetchImpl = globalThis.fetch) {
         status: 400,
       });
     }
+    const cli = CLI_PROVIDERS[provider];
     return {
       provider,
       complete(systemPrompt, userPrompt) {
-        return CLI_PROVIDERS[provider].ask(systemPrompt, userPrompt, { model });
+        return cli.ask(systemPrompt, userPrompt, { model });
       },
+      // Only the CLIs that can open picture files offer this; the chain skips the ones that do not.
+      ...(cli.askWithImages ? { completeWithImages: (systemPrompt, userPrompt, options) => cli.askWithImages(systemPrompt, userPrompt, { model, ...options }) } : {}),
     };
   }
 
@@ -227,6 +230,25 @@ export function createChainClient(entries, onFallback, onUsed) {
         status: 502,
       });
     },
+    // The same walk down the chain, over the providers that can look at pictures.
+    ...(entries.some((entry) => typeof entry.client.completeWithImages === "function")
+      ? {
+          async completeWithImages(systemPrompt, userPrompt, options) {
+            const failures = [];
+            for (const entry of entries) {
+              if (typeof entry.client.completeWithImages !== "function") continue;
+              try {
+                const answer = await entry.client.completeWithImages(systemPrompt, userPrompt, options);
+                onUsed?.({ provider: entry.provider });
+                return answer;
+              } catch (error) {
+                failures.push(`${entry.provider}: ${toFailureText(error)}`);
+              }
+            }
+            throw llmError(`그림을 분석하지 못했습니다: ${failures.join(" / ")}`, { code: "LLM_ALL_PROVIDERS_FAILED", status: 502 });
+          },
+        }
+      : {}),
   };
 }
 

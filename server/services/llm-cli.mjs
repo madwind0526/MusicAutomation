@@ -12,6 +12,8 @@ const WINDOWS_EXECUTABLE_EXTENSIONS = ["", ".cmd", ".exe", ".ps1", ".bat"];
 /** Writing lyrics and four style prompts is a long generation, not a quick chat reply. */
 const CLI_TIMEOUT_MS = 180_000;
 const VERSION_TIMEOUT_MS = 10_000;
+/** Looking at several pictures takes longer than writing: each one is opened and examined. */
+const IMAGE_CLI_TIMEOUT_MS = 420_000;
 
 /**
  * Cheap existence check: scans PATH for a file with the command's name and never spawns, so the
@@ -106,6 +108,23 @@ export async function askClaudeCli(systemPrompt, userPrompt) {
 }
 
 /**
+ * The same call, with the model allowed to open the picture files named in the prompt: the Read tool is the only tool
+ * it gets, and only the folders of those pictures are made readable.
+ */
+export async function askClaudeCliWithImages(systemPrompt, userPrompt, { dirs = [] } = {}) {
+  const args = ["-p", "--system-prompt", systemPrompt, "--allowedTools", "Read"];
+  for (const dir of dirs) args.push("--add-dir", dir);
+  try {
+    return unwrapFence(await runCommand("claude", args, { stdin: userPrompt, timeoutMs: IMAGE_CLI_TIMEOUT_MS }));
+  } catch (error) {
+    throw new SongYueError(`Claude CLI로 그림을 분석하지 못했습니다: ${error instanceof Error ? error.message : String(error)}`, {
+      code: "LLM_CLI_FAILED",
+      status: 502,
+    });
+  }
+}
+
+/**
  * `codex exec` reads the combined prompt from stdin. Running in the OS temporary directory keeps
  * project instructions and files out of a creative-writing request, while read-only and ephemeral
  * mode prevent the agent from modifying files or leaving a resumable session behind.
@@ -147,7 +166,7 @@ export async function askOpencodeCli(systemPrompt, userPrompt, { model, agent } 
 }
 
 export const CLI_PROVIDERS = {
-  "claude-cli": { command: "claude", ask: askClaudeCli },
+  "claude-cli": { command: "claude", ask: askClaudeCli, askWithImages: askClaudeCliWithImages },
   "codex-cli": { command: "codex", ask: askCodexCli },
   "opencode-cli": { command: "opencode", ask: askOpencodeCli },
 };

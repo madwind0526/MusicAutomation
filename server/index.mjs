@@ -30,6 +30,7 @@ import { updateLibrarySong } from "./services/library-edit.mjs";
 import { uploadLibrarySong, youtubeMetadata } from "./services/library-upload.mjs";
 import { createHiddenList } from "./services/library-hidden.mjs";
 import { applyRetention, findExpired, normalizeRetentionDays } from "./services/retention.mjs";
+import { generateAlbumFromReferences } from "./services/album-reference.mjs";
 import { resolveInstrumentalLora } from "./songyue/request.mjs";
 import { createUploadRegistry } from "./services/upload-registry.mjs";
 import { buildRegenerationRequest, detectTrack } from "./services/regenerate.mjs";
@@ -626,12 +627,18 @@ async function handleInstructionGenerate(kind, request, response) {
   const file = safeInstructionFileName(body.file, INSTRUCTION_META[kind].file);
   const text = String(body.text ?? "").slice(0, 2000);
   const count = Math.min(100, Math.max(1, Math.floor(Number(body.count)) || INSTRUCTION_META[kind].count));
-  const result = await generateInstructionItems({ kind, text, count }, llmClientFor(settings));
+  const client = llmClientFor(settings);
+  // The album look list is made from the pictures in instruction/album-cover when there are any; with no picture in
+  // the folder it is written the ordinary way, from the request text or by the model's own choice.
+  const fromPictures = kind === "album"
+    ? await generateAlbumFromReferences({ dir: path.join(instructionService.dir, "album-cover"), count, text, client, cachePath: path.join(ROOT, "data", "runtime", "album-reference-cache.json") })
+    : null;
+  const result = fromPictures ?? await generateInstructionItems({ kind, text, count }, client);
   const saved = await instructionService.write(kind, result.items, file);
   settings.instruction = normalizeInstructionSettings(body.instruction ?? settings.instruction);
   settings.instruction.items[kind] = { file: saved, text, count };
   await settingsService.save(settings);
-  sendJson(response, 200, { kind, file: saved, count: result.items.length, requested: result.requested, shortBy: result.shortBy, items: result.items });
+  sendJson(response, 200, { kind, file: saved, count: result.items.length, requested: result.requested, shortBy: result.shortBy, items: result.items, ...(fromPictures ? { pictures: fromPictures.pictures, analyzed: fromPictures.analyzed } : {}) });
 }
 
 async function handleHealth(response) {

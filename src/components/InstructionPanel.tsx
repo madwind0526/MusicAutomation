@@ -73,7 +73,7 @@ export function InstructionPanel({ value, onChange }: {
       const result = await api.generateInstruction(kind, { text: item.text, count: item.count, file: item.file, instruction: value });
       changeItem(kind, { file: result.file });
       setMessage(kind, {
-        text: `${result.pictures ? `그림 ${result.pictures}장(이번에 분석한 것 ${result.analyzed ?? 0}장)을 보고 ` : ""}${result.count}개를 instruction\\${result.file}에 저장했습니다.${result.shortBy ? ` (요청한 ${result.requested}개 중 ${result.shortBy}개는 만들지 못했습니다)` : ""}`,
+        text: `${result.pictures ? `그림 ${result.pictures}장(이번에 분석한 것 ${result.analyzed ?? 0}장${result.fromPrompts ? `, 파일에 든 프롬프트를 쓴 것 ${result.fromPrompts}장` : ""})을 보고 ` : ""}${result.count}개를 instruction\\${result.file}에 저장했습니다.${result.shortBy ? ` (요청한 ${result.requested}개 중 ${result.shortBy}개는 만들지 못했습니다)` : ""}`,
         error: false,
       });
       setLists((current) => ({ ...current, [kind]: result.items }));

@@ -676,8 +676,8 @@ const INSTRUCTION_SPECS = Object.freeze({
   },
   album: {
     language: "English",
-    length: "4 to 14 words",
-    about: "looks for an album cover picture: a medium or technique and its character. Never a look that depends on lettering: no poster, typography, comic, calligraphy, sign or text",
+    length: "25 to 70 words",
+    about: "rich, detailed looks for an album cover picture: the medium or technique and how it is rendered, the colour palette with colour names, the texture, the light, the composition and the mood. Never a look that depends on lettering: no poster, typography, comic, calligraphy, sign or text",
     examples: ["soft watercolor illustration with bleeding pigments on textured paper", "35mm film photograph with natural grain"],
   },
 });
@@ -695,7 +695,7 @@ function cleanInstructionItem(value, kind) {
     .replace(/[\s"'`“”‘’]+$/, "")
     .replace(/\s+/g, " ")
     .trim();
-  if (item.length < 2 || item.length > 200) return "";
+  if (item.length < 2 || item.length > (kind === "album" ? 800 : 200)) return "";
   if (kind === "album" && LETTERING_LOOKS.test(item)) return "";
   return item;
 }

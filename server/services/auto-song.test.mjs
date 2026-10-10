@@ -741,7 +741,7 @@ test("한 곡의 트랙들은 같은 앨범 화풍을 공유하고 연주곡 트
 test("브라우저가 보낸 구성은 알려진 글자 항목만 받고 길이를 줄인다", async () => {
   const jobManager = stubJobManager();
   await queueSong({ ...QUEUE, direction: "방향", picks: { album: "x".repeat(900), style: 123, evil: "<script>", genre: { a: 1 } } }, { client: singleStyleClient(), jobManager, instruction: stubInstruction([PICKS_SECOND]) });
-  assert.equal(jobManager.enqueued[0].request.meta.cover.artStyle.length, 300);
+  assert.equal(jobManager.enqueued[0].request.meta.cover.artStyle.length, 800);
 
   const none = stubJobManager();
   await queueSong({ ...QUEUE, direction: "방향", picks: { style: 123, evil: "x" } }, { client: singleStyleClient(), jobManager: none, instruction: stubInstruction([PICKS_SECOND]) });

@@ -106,7 +106,7 @@ test("그림을 볼 수 없는 LLM 이면 임의로 만들지 않고 이유를 �
 
 test("합친 결과가 모자라면 이미 쓴 것을 알려 주며 더 요청한다", async () => {
   const { dir, cachePath } = await setup(["a.jpg"]);
-  const answers = [["a first usable look from the references", "tiny"], ["a second distinct look from the references"]];
+  const answers = [["a first usable look from the references with palette and texture", "tiny"], ["a second distinct look from the references with light and mood"]];
   const asked = [];
   const client = {
     ...visionClient(),
@@ -127,4 +127,71 @@ test("사용자의 요청 글은 그림에 맞는 범위에서만 반영하게 �
   const client = visionClient();
   await generateAlbumFromReferences({ dir, count: 2, text: "가을 느낌", client, cachePath });
   assert.match(client.calls.text[0], /Extra request, applied only where it fits the references: 가을 느낌/);
+});
+
+// ---------- prompts stored in the picture files, and rich descriptions ----------
+
+const PNG_HEAD = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+
+// A PNG that carries one text chunk, the way image tools store the prompt they made the picture from.
+function pngWithText(key, value) {
+  const body = Buffer.concat([Buffer.from(key, "latin1"), Buffer.from([0]), Buffer.from(value, "utf8")]);
+  const length = Buffer.alloc(4);
+  length.writeUInt32BE(body.length);
+  const chunk = Buffer.concat([length, Buffer.from("tEXt"), body, Buffer.alloc(4)]);
+  const end = Buffer.concat([Buffer.alloc(4), Buffer.from("IEND"), Buffer.alloc(4)]);
+  return Buffer.concat([PNG_HEAD, chunk, end]);
+}
+
+test("파일에 생성 프롬프트가 들어 있는 그림은 보지 않고 그 프롬프트를 쓴다", async () => {
+  const { dir, cachePath } = await setup(["plain.jpg"]);
+  const prompt = "heavily textured watercolor portrait of a pale girl with coral pink hair, cold-press paper grain, soft diffused light";
+  await writeFile(path.join(dir, "made.png"), pngWithText("parameters", prompt + "\nNegative prompt: blurry\nSteps: 20"));
+
+  const client = visionClient();
+  const result = await generateAlbumFromReferences({ dir, count: 2, client, cachePath });
+  assert.deepEqual(client.calls.vision.flat(), ["plain.jpg"], "프롬프트가 있는 그림은 보지 않는다");
+  assert.equal(result.fromPrompts, 1);
+  assert.match(client.calls.text[0], /Generation prompt: heavily textured watercolor portrait of a pale girl/);
+  assert.doesNotMatch(client.calls.text[0], /Negative prompt/);
+});
+
+test("프롬프트가 든 그림은 다시 만들 때도 프롬프트로 센다", async () => {
+  const { dir, cachePath } = await setup([]);
+  await writeFile(path.join(dir, "fog.png"), pngWithText("Description", "ink wash landscape with drifting fog and a lone boat on still water, pale grey palette, soft light"));
+  const first = await generateAlbumFromReferences({ dir, count: 1, client: visionClient(), cachePath });
+  const second = await generateAlbumFromReferences({ dir, count: 1, client: visionClient(), cachePath });
+  assert.equal(first.fromPrompts, 1);
+  assert.equal(second.fromPrompts, 1);
+  assert.equal(second.analyzed, 0);
+});
+
+test("그림을 보는 요청은 풍부하고 구체적인 설명을 요구한다", async () => {
+  const { dir, cachePath } = await setup(["a.jpg"]);
+  const seen = [];
+  const client = {
+    ...visionClient(),
+    async completeWithImages(system) {
+      seen.push(system);
+      return JSON.stringify({ items: [{ file: "a.jpg", style: "x".repeat(60) }] });
+    },
+  };
+  await generateAlbumFromReferences({ dir, count: 1, client, cachePath });
+  assert.match(seen[0], /350 to 700 characters/);
+  assert.match(seen[0], /colour palette with specific colour names/);
+});
+
+test("합치는 요청은 생성 프롬프트의 표기를 설명하고 풍부한 길이를 요구한다", async () => {
+  const { dir, cachePath } = await setup(["a.jpg"]);
+  const systems = [];
+  const client = {
+    ...visionClient(),
+    async complete(system) {
+      systems.push(system);
+      return JSON.stringify({ items: ["a rich and detailed look with palette, texture, light, composition and mood described"] });
+    },
+  };
+  await generateAlbumFromReferences({ dir, count: 1, client, cachePath });
+  assert.match(systems[0], /begins with "Generation prompt:"/);
+  assert.match(systems[0], /350 to 700 characters/);
 });

@@ -237,6 +237,8 @@ export interface InstructionGenerateResult {
   /** Set when the list was made from the pictures in the reference folder: how many, and how many were looked at this time. */
   pictures?: number;
   analyzed?: number;
+  /** How many of the pictures were read from the prompt stored in the file instead of being looked at. */
+  fromPrompts?: number;
   kind: InstructionKind;
   file: string;
   count: number;

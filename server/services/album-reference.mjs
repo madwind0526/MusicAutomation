@@ -1,6 +1,7 @@
 import { mkdir, readFile, readdir, rename, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { SongYueError } from "../songyue/errors.mjs";
+import { readImagePrompt } from "./image-meta.mjs";
 
 /**
  * The album look list from pictures. Every picture in the reference folder is looked at, written down as a short
@@ -12,7 +13,11 @@ import { SongYueError } from "../songyue/errors.mjs";
 const IMAGE_PATTERN = /\.(?:jpe?g|png|webp)$/i;
 const BATCH_SIZE = 6;
 const CONCURRENCY = 3;
-const MAX_STYLE_LENGTH = 300;
+// A rich look runs to several sentences of detail: medium, brushwork, palette, texture, light, composition, mood.
+const MAX_STYLE_LENGTH = 800;
+const MIN_STYLE_LENGTH = 40;
+/** Marks a description that is the picture's own generation prompt, read from the file, not looked at. */
+const PROMPT_PREFIX = "Generation prompt: ";
 const MERGE_ROUNDS = 4;
 
 function fail(message, code, status = 502) {
@@ -75,8 +80,8 @@ Answer with one JSON object only, no commentary and no code fence: {"items":[{"f
 
 Rules:
 - Open every listed picture with the Read tool and look at it.
-- Write one English style phrase per picture, at most 260 characters, one line.
-- Describe how the picture is made so that a completely different scene could be drawn in the same way: the medium and technique, the colour palette, the surface texture, the light, how the space is composed (for example one small figure in a vast empty space) and the mood.
+- Write one English style description per picture, rich and detailed, 350 to 700 characters, one line, as comma separated phrases.
+- Describe how the picture is made so that a completely different scene could be drawn in the same way. Cover all of these, concretely: the medium and technique (and how it is rendered: brushwork, line quality, edges, finish), the colour palette with specific colour names and which ones dominate, the surface and texture (paper grain, canvas weave, film grain, gloss, cracks, halftone), the light and shadow (direction, softness, contrast, glow), the composition (framing, camera distance and angle, scale of the subject against the space, negative space, symmetry, depth, layering) and the mood and atmosphere.
 - Describe the look, not the story: do not name the particular people, animals, buildings or places in it, and never mention text, letters, logos, captions or artist names.
 - Be concrete about colours and texture. Do not write vague words alone such as beautiful, artistic or stunning.`;
 
@@ -91,7 +96,7 @@ async function describeBatch(batch, client) {
   for (const item of Array.isArray(parsed?.items) ? parsed.items : []) {
     const name = path.basename(String(item?.file ?? ""));
     const style = String(item?.style ?? "").replace(/\s+/g, " ").trim().slice(0, MAX_STYLE_LENGTH);
-    if (name && style.length >= 10) byName.set(name, style);
+    if (name && style.length >= MIN_STYLE_LENGTH) byName.set(name, style);
   }
   return byName;
 }
@@ -108,9 +113,21 @@ export async function describeReferences({ files, client, cachePath }) {
   const cache = await readCache(cachePath);
   const next = {};
   const missing = [];
+  let fromPrompts = 0;
   for (const file of files) {
-    if (cache[file.key]) next[file.key] = cache[file.key];
-    else missing.push(file);
+    if (cache[file.key]) {
+      next[file.key] = cache[file.key];
+      if (String(cache[file.key]).startsWith(PROMPT_PREFIX)) fromPrompts += 1;
+      continue;
+    }
+    // A picture that still carries the prompt it was made from needs no looking at: the prompt says it better.
+    const prompt = await readFile(file.path).then(readImagePrompt, () => "");
+    if (prompt) {
+      next[file.key] = PROMPT_PREFIX + prompt;
+      fromPrompts += 1;
+    } else {
+      missing.push(file);
+    }
   }
 
   const batches = [];
@@ -137,15 +154,17 @@ export async function describeReferences({ files, client, cachePath }) {
   if (!descriptions.length) throw lastError ?? fail("그림을 분석하지 못했습니다.", "ALBUM_REFERENCE_EMPTY");
   // Only the pictures that are still in the folder stay in the cache.
   await writeCache(cachePath, next).catch(() => undefined);
-  return { descriptions, analyzed: missing.length, total: files.length, unreadable: files.length - descriptions.length };
+  return { descriptions, analyzed: missing.length, total: files.length, unreadable: files.length - descriptions.length, fromPrompts };
 }
 
 const MERGE_SYSTEM = `You write the album cover style list for a song generator, from descriptions of reference pictures.
 Answer with one JSON object only, no commentary and no code fence: {"items":["style phrase one","style phrase two"]}.
 
 Rules:
-- Every item is one English style phrase, at most 280 characters, on one line, with no numbering, no bullet and no quotation marks.
+- Every item is one English style description, rich and detailed, 350 to 700 characters, on one line, as comma separated phrases, with no numbering, no bullet and no quotation marks.
+- Each item covers concretely: the medium and technique and how it is rendered, the colour palette with specific colour names, the surface and texture, the light and shadow, the composition (framing, distance, negative space, depth) and the mood.
 - Stay faithful to the reference descriptions: each item must be a look that really appears in them. Do not invent looks that are not there.
+- A description that begins with "Generation prompt:" is the exact prompt that made that picture. Take its wording for the medium, palette, texture, light and composition, and drop what it says about the particular subject.
 - Descriptions that describe nearly the same look are one group. Cover every group; a group with many pictures may get more items than a group with one picture, each item being a different variation of that look (another palette, another subject distance, another light) that still belongs to the group.
 - Describe the look, not the story: no particular people, animals, buildings or places, and never any text, letters, logos, captions or artist names.
 - The items must differ clearly from each other.`;
@@ -158,7 +177,7 @@ function cleanStyle(value) {
     .replace(/[\s"'`“”‘’]+$/, "")
     .replace(/\s+/g, " ")
     .trim();
-  return item.length >= 10 && item.length <= MAX_STYLE_LENGTH ? item : "";
+  return item.length >= MIN_STYLE_LENGTH && item.length <= MAX_STYLE_LENGTH ? item : "";
 }
 
 /**
@@ -169,7 +188,7 @@ export async function generateAlbumFromReferences({ dir, count, text = "", clien
   const files = await listReferenceImages(dir);
   if (!files.length) return null;
   const wanted = Math.min(100, Math.max(1, Math.floor(Number(count)) || 1));
-  const { descriptions, analyzed, total, unreadable } = await describeReferences({ files, client, cachePath });
+  const { descriptions, analyzed, total, unreadable, fromPrompts } = await describeReferences({ files, client, cachePath });
   const request = String(text ?? "").trim().slice(0, 2000);
 
   const items = [];
@@ -194,5 +213,5 @@ export async function generateAlbumFromReferences({ dir, count, text = "", clien
     }
   }
   if (!items.length) throw lastError ?? fail("그림에서 화풍을 만들지 못했습니다.", "ALBUM_REFERENCE_EMPTY");
-  return { items: items.slice(0, wanted), requested: wanted, shortBy: Math.max(0, wanted - items.length), pictures: total, analyzed, unreadable };
+  return { items: items.slice(0, wanted), requested: wanted, shortBy: Math.max(0, wanted - items.length), pictures: total, analyzed, unreadable, fromPrompts };
 }

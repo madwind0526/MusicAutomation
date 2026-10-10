@@ -55,7 +55,7 @@ function sanitizePicks(raw) {
   if (!raw || typeof raw !== "object") return null;
   const picks = {};
   for (const field of PICK_FIELDS) {
-    const value = typeof raw[field] === "string" ? raw[field].trim().slice(0, 300) : "";
+    const value = typeof raw[field] === "string" ? raw[field].trim().slice(0, 800) : "";
     if (value) picks[field] = value;
   }
   return Object.keys(picks).length ? picks : null;

@@ -638,7 +638,7 @@ async function handleInstructionGenerate(kind, request, response) {
   settings.instruction = normalizeInstructionSettings(body.instruction ?? settings.instruction);
   settings.instruction.items[kind] = { file: saved, text, count };
   await settingsService.save(settings);
-  sendJson(response, 200, { kind, file: saved, count: result.items.length, requested: result.requested, shortBy: result.shortBy, items: result.items, ...(fromPictures ? { pictures: fromPictures.pictures, analyzed: fromPictures.analyzed } : {}) });
+  sendJson(response, 200, { kind, file: saved, count: result.items.length, requested: result.requested, shortBy: result.shortBy, items: result.items, ...(fromPictures ? { pictures: fromPictures.pictures, analyzed: fromPictures.analyzed, fromPrompts: fromPictures.fromPrompts } : {}) });
 }
 
 async function handleHealth(response) {

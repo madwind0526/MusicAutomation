@@ -4,6 +4,8 @@
 
 ## 2026-10-10
 
+- **ComfyUI 업데이트 v0.36.0 → v0.39.1** — SongYUE2의 `engine/ComfyUI`를 올려 Qwen Image 2.1을 쓸 수 있게 했다(Qwen 2.1, Krea2, Z-Image 모두 시험 생성 확인, YuE2 노드·트레이너 노드 유지). 되돌리려면 `git checkout backup-before-update-20261010`(브랜치)와 `engine/comfyui-pip-freeze-before-update.txt`의 패키지 목록을 쓴다.
+
 - **앨범 그림 모델 선택** — 설정에서 Z-Image Turbo / Krea2 / Qwen Image 2.1 / 자동을 고른다. Qwen Image 2.1 프로필(템플릿 기준 25스텝, cfg 1)과 모델별 사용 가능 여부 API(`/api/cover-models`) 추가. 설치된 ComfyUI에는 2.1 전용 노드와 VAE 지원이 없어 지금은 쓸 수 없다(업데이트 필요).
 
 - **화풍 문구를 풍부하게, 그림 메타데이터 프롬프트 사용** — 화풍 문구를 약 250자에서 420~490자(색 이름, 질감, 빛, 구도, 분위기까지)로 늘렸고, 그림 파일에 생성 프롬프트가 있으면 그것을 사용한다(없는 그림은 Claude CLI가 분석). 그림 114장으로 앨범 화풍 30개를 다시 만들었다.

@@ -154,9 +154,9 @@ test("채널을 연결해도 노래 구성 설정은 그대로 남는다", async
 test("앨범 그림 모델은 알려진 선택만 저장하고 계정을 다시 연결해도 유지된다", async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), "settings-cover-"));
   const service = new SettingsService({ settingsPath: path.join(dir, "settings.json"), secretsPath: path.join(dir, "secrets.json"), env: {} });
-  assert.equal((await service.load()).coverModel, "auto");
+  assert.equal((await service.load()).coverModel, "krea2", "기본은 Krea2");
   assert.equal((await service.save({ coverModel: "qwen21" })).coverModel, "qwen21");
-  assert.equal((await service.save({ coverModel: "nonsense" })).coverModel, "auto");
+  assert.equal((await service.save({ coverModel: "nonsense" })).coverModel, "krea2");
   await service.save({ coverModel: "krea2" });
   await service.upsertYoutubeAccount({ id: "a1", role: "ko", label: "KO" }, { clientId: "c", clientSecret: "s", refreshToken: "r" });
   assert.equal((await service.load()).coverModel, "krea2", "채널을 다시 연결해도 모델 선택은 그대로다");

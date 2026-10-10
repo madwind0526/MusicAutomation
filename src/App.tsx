@@ -22,7 +22,7 @@ const defaultSettings: AppSettings = {
   youtubePrivacyStatus: "private",
   afterUpload: "keep",
   moveFolder: "",
-  coverModel: "auto",
+  coverModel: "krea2",
   retentionDays: 3,
   retentionConfirmed: false,
   youtubeAiDisclosure: true,

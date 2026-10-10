@@ -24,7 +24,7 @@ export function toClientSettings(settings, env = process.env) {
     songyueApiUrl: settings.songYueApiUrl,
     llmProvider: settings.llm.provider,
     llmModel: settings.llm.model,
-    coverModel: settings.coverModel ?? "auto",
+    coverModel: settings.coverModel ?? "krea2",
     llmApiKey: "",
     llmApiKeyStored: Boolean(settings.llm.apiKey),
     llmBaseUrl: settings.llm.endpoint,

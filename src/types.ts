@@ -353,11 +353,11 @@ export interface Library {
   songs: LibrarySong[];
 }
 
-export type CoverModelChoice = "auto" | "zimage" | "krea2" | "qwen21";
+export type CoverModelChoice = "zimage" | "krea2" | "qwen21";
 
 export interface CoverModelStatus {
   comfyRunning: boolean;
-  models: { id: Exclude<CoverModelChoice, "auto">; label: string; available: boolean; reason: string }[];
+  models: { id: CoverModelChoice; label: string; available: boolean; reason: string }[];
 }
 
 export interface RetentionPreview {

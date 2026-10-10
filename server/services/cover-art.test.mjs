@@ -198,9 +198,9 @@ const qwen21Info = (extra = {}) => ({
   ...extra,
 });
 
-test("앨범 그림 모델은 알려진 선택만 받고 그 밖은 자동이다", () => {
-  for (const choice of ["auto", "zimage", "krea2", "qwen21"]) assert.equal(normalizeCoverModel(choice), choice);
-  for (const bad of [undefined, "", "qwen", "flux2", "KREA2", 5, null]) assert.equal(normalizeCoverModel(bad), "auto");
+test("앨범 그림 모델은 알려진 선택만 받고 그 밖은 Krea2 이다", () => {
+  for (const choice of ["zimage", "krea2", "qwen21"]) assert.equal(normalizeCoverModel(choice), choice);
+  for (const bad of [undefined, "", "auto", "qwen", "flux2", "KREA2", 5, null]) assert.equal(normalizeCoverModel(bad), "krea2");
 });
 
 test("Qwen Image 2.1 은 2.1 전용 노드와 파일이 모두 있어야 고른다", () => {

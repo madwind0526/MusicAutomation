@@ -258,12 +258,13 @@ export const COMFY_PROFILES = Object.freeze({
 // Newest and fastest first; the first one whose files are installed is used.
 export const COMFY_AUTO_ORDER = Object.freeze(["krea2", "flux2", "qwen", "zimage"]);
 
-/** The models the settings page offers for the album picture. "auto" is the order above. */
-export const COVER_MODEL_CHOICES = Object.freeze(["auto", "zimage", "krea2", "qwen21"]);
+/** The models the settings page offers for the album picture. */
+export const COVER_MODEL_CHOICES = Object.freeze(["zimage", "krea2", "qwen21"]);
+export const DEFAULT_COVER_MODEL = "krea2";
 
-/** A saved choice that is not one of the offered models is "auto". */
+/** A saved choice that is not one of the offered models (including the older "auto") is Krea2. */
 export function normalizeCoverModel(value) {
-  return COVER_MODEL_CHOICES.includes(value) ? value : "auto";
+  return COVER_MODEL_CHOICES.includes(value) ? value : DEFAULT_COVER_MODEL;
 }
 
 // What the profiles need to find among ComfyUI's loaders; the Qwen 2.1 profile also needs its own node.
@@ -283,7 +284,6 @@ export async function listComfyModels({ endpoint, fetchImpl = globalThis.fetch }
   const models = [];
   const info = alive ? await readComfyInfo({ endpoint, fetchImpl }) : {};
   for (const name of COVER_MODEL_CHOICES) {
-    if (name === "auto") continue;
     const profile = COMFY_PROFILES[name];
     let reason = "";
     if (!alive) reason = "ComfyUI가 꺼져 있습니다.";

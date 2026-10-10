@@ -168,10 +168,9 @@ export function InstructionPanel({ value, onChange, coverModel, onCoverModelChan
           </button>
         </div>
         {message && <p className={`instruction-message${message.error ? " error" : ""}`}>{message.text}</p>}
-        {kind === "album" && <label className="cover-model-field">
-          <span>앨범 그림을 만드는 ComfyUI 모델</span>
-          <select value={coverModel} onChange={(event) => onCoverModelChange(event.target.value as CoverModelChoice)} aria-label="앨범 그림 모델">
-            <option value="auto">자동 (Krea2 → FLUX.2 → Qwen → Z-Image 순서로 쓸 수 있는 것)</option>
+        {kind === "album" && <div className="cover-model-field">
+          <label htmlFor="cover-model-select">앨범 그림을 만드는 ComfyUI 모델</label>
+          <select id="cover-model-select" value={coverModel} onChange={(event) => onCoverModelChange(event.target.value as CoverModelChoice)}>
             {(models?.models ?? [
               { id: "zimage", label: "Z-Image Turbo", available: true, reason: "" },
               { id: "krea2", label: "Krea 2 Turbo", available: true, reason: "" },
@@ -180,8 +179,8 @@ export function InstructionPanel({ value, onChange, coverModel, onCoverModelChan
           </select>
           {chosenModel && !chosenModel.available && <small className="field-warn">{chosenModel.reason} 그동안은 쓸 수 있는 다른 모델로 그립니다.</small>}
           {models && !models.comfyRunning && <small className="field-warn">ComfyUI가 꺼져 있어 지금은 모델 상태를 알 수 없습니다.</small>}
-          <small>저장하면 다음 곡의 그림부터 이 모델로 그립니다. 서버를 다시 시작하지 않아도 됩니다.</small>
-        </label>}
+          <small className="cover-model-note">저장하면 다음 곡의 그림부터 이 모델로 그립니다. 서버를 다시 시작하지 않아도 됩니다.</small>
+        </div>}
         <details onToggle={(e) => {
           const open = (e.currentTarget as HTMLDetailsElement).open;
           setOpened((current) => ({ ...current, [kind]: open }));

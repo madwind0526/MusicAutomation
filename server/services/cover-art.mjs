@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { existsSync } from "node:fs";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -297,6 +298,33 @@ export async function listComfyModels({ endpoint, fetchImpl = globalThis.fetch }
   return { comfyRunning: alive, models };
 }
 
+let comfyStarting = null;
+
+/**
+ * Starts the ComfyUI that SongYUE2 keeps under its engine folder (same command line SongYUE2 uses, with Comfy Kitchen
+ * attention) and waits until it answers. Resolves true when it is running, false when it cannot be started here
+ * (a remote address, no engine folder). Callers at the same time share one start.
+ */
+export function startComfyUi({ endpoint, enginePath, fetchImpl = globalThis.fetch, spawnImpl = spawn, fileExists = existsSync, waitMs = 90000, sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)) }) {
+  comfyStarting ??= (async () => {
+    let url;
+    try { url = new URL(endpoint); } catch { return false; }
+    if (!["127.0.0.1", "localhost", "::1", "[::1]"].includes(url.hostname)) return false;
+    const python = path.join(enginePath, ".venv", "Scripts", "python.exe");
+    if (!fileExists(python)) return false;
+    const child = spawnImpl(python, ["main.py", "--listen", url.hostname, "--port", url.port || "8188", "--disable-auto-launch", "--use-ck-attention"], { cwd: enginePath, windowsHide: true, detached: true, stdio: "ignore" });
+    child.on?.("error", () => {});
+    child.unref?.();
+    const deadline = Date.now() + waitMs;
+    while (Date.now() < deadline) {
+      if (await fetchImpl(`${endpoint}/system_stats`, { signal: AbortSignal.timeout(1500) }).then((response) => response.ok, () => false)) return true;
+      await sleep(1500);
+    }
+    return false;
+  })().finally(() => { comfyStarting = null; });
+  return comfyStarting;
+}
+
 export function buildComfyPrompt(scene, style, artStyle) {
   const styleWords = asciiOnly(style).replace(/\b(?:male|female)\b|\bvocals?\b|\bsingers?\b|\bduet\b/gi, " ").replace(/\s{2,}/g, " ").trim().slice(0, 160);
   return [
@@ -316,13 +344,16 @@ export function buildComfyPrompt(scene, style, artStyle) {
  * Makes one picture with the chosen ComfyUI model (`model` is a profile name or "auto") and returns
  * the image bytes, or null when ComfyUI is not running or the model files are not installed.
  */
-export async function generateComfyImage({ endpoint, prompt, seed, model = "auto", width = 1280, height = 1280, timeoutMs = 300000, fetchImpl = globalThis.fetch, sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)) }) {
+export async function generateComfyImage({ endpoint, prompt, seed, model = "auto", width = 1280, height = 1280, timeoutMs = 300000, fetchImpl = globalThis.fetch, ensureRunning, sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)) }) {
   const json = async (url, init) => {
     const response = await fetchImpl(url, init);
     if (!response.ok) throw new Error(`ComfyUI ${response.status}`);
     return response.json();
   };
-  const alive = await fetchImpl(`${endpoint}/system_stats`, { signal: AbortSignal.timeout(2500) }).then((response) => response.ok, () => false);
+  const isAlive = () => fetchImpl(`${endpoint}/system_stats`, { signal: AbortSignal.timeout(2500) }).then((response) => response.ok, () => false);
+  // A ComfyUI that is not running is started here when the caller knows how, so the picture does not depend on
+  // something else having started it earlier.
+  const alive = (await isAlive()) || (ensureRunning ? await ensureRunning().catch(() => false) : false);
   if (!alive) return null;
 
   const info = await readComfyInfo({ endpoint, fetchImpl });

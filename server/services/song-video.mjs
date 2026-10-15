@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import {
   buildComfyPrompt,
   COVER_SOURCE_LABELS,
@@ -12,11 +13,14 @@ import {
   imageExtension,
   makeGraphicImage,
   planCover,
+  startComfyUi,
 } from "./cover-art.mjs";
 import { pickArtStyle } from "./art-style.mjs";
 import { composeVideo } from "./video-compose.mjs";
 
 const DEFAULT_COMFY_URL = "http://127.0.0.1:8190";
+// SongYUE2 keeps its ComfyUI next to this project; COMFYUI_ENGINE_PATH overrides it.
+const DEFAULT_COMFY_ENGINE = fileURLToPath(new URL("../../../SongYUE2/engine/ComfyUI", import.meta.url));
 
 /**
  * The picture for a song, planned from what the song is about and looked up in the order the user
@@ -40,6 +44,7 @@ export async function makeSongCover({ title, lyrics, style, instrumental, seed, 
           seed,
           model: env.COVER_COMFY_MODEL || "auto",
           fetchImpl,
+          ensureRunning: () => startComfyUi({ endpoint: env.COMFYUI_URL || DEFAULT_COMFY_URL, enginePath: env.COMFYUI_ENGINE_PATH || DEFAULT_COMFY_ENGINE, fetchImpl }),
         }),
       graphic: () => makeGraphicImage({ title, seedText: `${title}|${style}|${seed}`, ffmpeg }),
     },

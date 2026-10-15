@@ -10,6 +10,7 @@ import {
   generateComfyImage,
   listComfyModels,
   normalizeCoverModel,
+  startComfyUi,
   graphicColors,
   imageExtension,
   pickPhoto,
@@ -289,4 +290,23 @@ test("ComfyUI 가 꺼져 있으면 모든 모델이 쓸 수 없고 이유가 꺼
   const status = await listComfyModels({ endpoint: "http://c", fetchImpl: async () => { throw new Error("refused"); } });
   assert.equal(status.comfyRunning, false);
   assert.ok(status.models.every((model) => !model.available && /꺼져/.test(model.reason)));
+});
+
+test("꺼진 ComfyUI는 SongYUE2 엔진으로 켜고 응답할 때까지 기다린다", async () => {
+  const spawned = [];
+  let calls = 0;
+  const fetchImpl = async () => ({ ok: ++calls > 2 });
+  const started = await startComfyUi({
+    endpoint: "http://127.0.0.1:8190", enginePath: "E:/engine", fetchImpl, fileExists: () => true, sleep: async () => {},
+    spawnImpl: (command, args, options) => { spawned.push({ command, args, options }); return { unref() {}, on() {} }; },
+  });
+  assert.equal(started, true);
+  assert.equal(spawned.length, 1);
+  assert.ok(spawned[0].args.includes("--use-ck-attention") && spawned[0].args.includes("8190"));
+});
+
+test("원격 주소이거나 엔진 폴더가 없으면 ComfyUI를 켜지 않는다", async () => {
+  const spawnImpl = () => { throw new Error("must not start"); };
+  assert.equal(await startComfyUi({ endpoint: "http://10.0.0.5:8190", enginePath: "E:/engine", fileExists: () => true, spawnImpl }), false);
+  assert.equal(await startComfyUi({ endpoint: "http://127.0.0.1:8190", enginePath: "E:/engine", fileExists: () => false, spawnImpl }), false);
 });

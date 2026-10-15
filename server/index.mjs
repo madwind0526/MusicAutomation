@@ -337,6 +337,24 @@ async function handleLibraryHideAll(response) {
   sendJson(response, 200, { hidden: (await hiddenSongs.all()).size });
 }
 
+// Deletes every song file for good: the output folder, the archive folder and the ones hidden from the list.
+async function handleLibraryPurgeAll(response) {
+  const settings = await settingsService.load();
+  const { songs } = await readAllSongs(settings);
+  let deleted = 0;
+  let failed = 0;
+  for (const song of songs) {
+    try {
+      if (await deleteLibrarySong({ id: song.id, outputRoot: song.root })) deleted += 1;
+      else failed += 1;
+    } catch {
+      failed += 1;
+    }
+  }
+  await hiddenSongs.clear();
+  sendJson(response, 200, { deleted, failed });
+}
+
 async function handleLibraryShowAll(response) {
   await hiddenSongs.clear();
   sendJson(response, 200, { hidden: 0 });
@@ -985,6 +1003,7 @@ const server = createServer(async (request, response) => {
     if (pathname === "/api/library" && method === "GET") return await handleLibrary(response);
     if (pathname === "/api/library/hide-all" && method === "POST") return await handleLibraryHideAll(response);
     if (pathname === "/api/library/show-all" && method === "POST") return await handleLibraryShowAll(response);
+    if (pathname === "/api/library/purge-all" && method === "POST") return await handleLibraryPurgeAll(response);
     const libraryAudio = /^\/api\/library\/audio\/(.+)$/.exec(pathname);
     if (libraryAudio && method === "GET") return await handleLibraryAudio(decodeURIComponent(libraryAudio[1]), response);
     const libraryThumb = /^\/api\/library\/thumb\/(.+)$/.exec(pathname);

@@ -69,6 +69,7 @@ export function LibraryPage({ focusStem = "", onFocusHandled, onJobsCreated, job
   // Songs cleared from the list (files kept); and the confirmation for clearing it.
   const [hiddenCount, setHiddenCount] = useState(0);
   const [confirmClear, setConfirmClear] = useState(false);
+  const [confirmPurge, setConfirmPurge] = useState(false);
   const [trackFilter, setTrackFilter] = useState<TrackFilter>("all");
   const [formatFilter, setFormatFilter] = useState<FormatFilter>("all");
   const [storeFilter, setStoreFilter] = useState<StoreFilter>("all");
@@ -130,6 +131,17 @@ export function LibraryPage({ focusStem = "", onFocusHandled, onJobsCreated, job
       await load(true);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "목록을 비우지 못했습니다.");
+    }
+  }, [load]);
+
+  const purgeAll = useCallback(async () => {
+    setConfirmPurge(false);
+    try {
+      const result = await api.purgeAllSongs();
+      setNotice(result.failed ? `${result.deleted}곡을 삭제했고 ${result.failed}곡은 삭제하지 못했습니다.` : `${result.deleted}곡의 파일을 모두 삭제했습니다.`);
+      await load(true);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "파일을 삭제하지 못했습니다.");
     }
   }, [load]);
 
@@ -297,6 +309,9 @@ export function LibraryPage({ focusStem = "", onFocusHandled, onJobsCreated, job
         {confirmClear
           ? <span className="clear-confirm">목록에서만 지우고 파일은 둡니다. <button type="button" className="soft-button" onClick={() => void clearList()}>지우기</button><button type="button" className="ghost-button" onClick={() => setConfirmClear(false)}>취소</button></span>
           : <button type="button" className="soft-button" disabled={songs.length === 0} onClick={() => setConfirmClear(true)}><Trash2 /> 목록 비우기</button>}
+        {confirmPurge
+          ? <span className="clear-confirm">숨긴 곡과 보관 폴더의 곡까지 파일을 모두 삭제합니다. 되돌릴 수 없습니다. <button type="button" className="danger-button" onClick={() => void purgeAll()}>모두 삭제</button><button type="button" className="ghost-button" onClick={() => setConfirmPurge(false)}>취소</button></span>
+          : <button type="button" className="soft-button" disabled={songs.length === 0 && hiddenCount === 0} onClick={() => setConfirmPurge(true)}><Trash2 /> 파일까지 모두 삭제</button>}
         {hiddenCount > 0 && <button type="button" className="ghost-button" onClick={() => void showAgain()}>숨긴 곡 {hiddenCount}개 다시 보기</button>}
         <button type="button" className="soft-button" disabled={Boolean(coverProgress) || !songs.some((song) => song.format === "mp4")} onClick={() => void recoverAll()}>
           {coverProgress ? <LoaderCircle className="spin" /> : <ImagePlus />} 앨범 사진 전부 바꾸기

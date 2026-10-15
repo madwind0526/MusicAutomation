@@ -2737,13 +2737,15 @@ input[type="range"]::-webkit-slider-thumb {
   justify-content: flex-end;
 }
 
-.library-tools .soft-button {
+.library-tools .soft-button,
+.library-tools > .ghost-button {
   flex: 0 0 auto;
   white-space: nowrap;
 }
 
-/* The icon-only square rule above would otherwise squash this labelled button. */
-.library-tools > .soft-button {
+/* The icon-only square rule above would otherwise squash these labelled buttons. */
+.library-tools > .soft-button,
+.library-tools > .ghost-button {
   display: inline-flex;
   align-items: center;
   gap: 6px;

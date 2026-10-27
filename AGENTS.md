@@ -5,7 +5,7 @@
 - Build a Korean-language application that automates SongYUE2 music generation, optional refinement/post-processing, file output, and YouTube uploads.
 - Use `C:\Claude\AI-MusicProbe` as the primary visual/design reference.
 - Use `C:\Claude\SongYUE2\README.md` as the source of truth for SongYUE2 API integration.
-- Use `C:\Claude\MeetingNote` as the source of truth for LLM provider configuration patterns.
+- Use `G:\Claude\MeetingNote` as the source of truth for LLM provider configuration patterns.
 
 ## Coding Rules
 

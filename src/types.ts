@@ -286,6 +286,8 @@ export interface AppSettings {
   instrumentalLoras: string[];
   /** The season and the style, vocal, mood, genre and album lists a random song is drawn from. */
   instruction: InstructionSettings;
+  /** Daily automatic batch: make `count` songs at `time` (HH:MM) and upload them. */
+  schedule: { enabled: boolean; time: string; count: number };
 }
 
 export type AfterUploadAction = "keep" | "move" | "delete";

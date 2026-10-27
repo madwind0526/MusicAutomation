@@ -37,6 +37,7 @@ import { createUploadRegistry } from "./services/upload-registry.mjs";
 import { buildRegenerationRequest, detectTrack } from "./services/regenerate.mjs";
 import { buildSongVideo, createVideoComposer, extractAudio } from "./services/song-video.mjs";
 import { createAuthorizationUrl, linkYoutubeChannel } from "./services/youtube-oauth.mjs";
+import { createScheduler } from "./services/scheduler.mjs";
 import {
   fromClientSettings,
   toClientJob,
@@ -1063,6 +1064,14 @@ server.listen(PORT, "127.0.0.1", () => {
   // Old songs and jobs are cleaned up once now and then every hour.
   void runRetention();
   setInterval(() => void runRetention(), 60 * 60 * 1000).unref();
+  createScheduler({
+    settingsService,
+    makeClient: llmClientFor,
+    instruction: instructionService,
+    jobManager,
+    syncSongYueUrl,
+    stateFile: path.join(ROOT, "data", "runtime", "schedule.json"),
+  }).start();
   console.log(`[music-automation] API server on http://127.0.0.1:${PORT}`);
   console.log(`[music-automation] .env: ${env.loaded ? env.file : "not found (using settings and environment)"}`);
   console.log(`[music-automation] output root: ${process.env.MUSIC_OUTPUT_ROOT || defaultOutputRoot()}`);

@@ -50,6 +50,7 @@ export function toClientSettings(settings, env = process.env) {
     outputRoot: settings.outputRoot || env.MUSIC_OUTPUT_ROOT || "",
     instrumentalLoras: [...settings.instrumentalLoras],
     instruction: settings.instruction,
+    schedule: settings.schedule,
   };
 }
 
@@ -60,6 +61,7 @@ export function fromClientSettings(input = {}) {
     outputRoot: input.outputRoot,
     instrumentalLoras: input.instrumentalLoras,
     instruction: input.instruction,
+    schedule: input.schedule,
     coverModel: input.coverModel,
     llm: {
       provider: PROVIDER_TO_SERVER[input.llmProvider] ?? "none",

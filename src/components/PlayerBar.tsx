@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { FileAudio, Pause, Play, SkipBack, SkipForward, Volume2, VolumeX, X } from "lucide-react";
+import { FileAudio, Pause, Play, RotateCcw, RotateCw, SkipBack, SkipForward, Volume2, VolumeX, X } from "lucide-react";
 import type { LibrarySong } from "../types";
 import { LANGUAGE_LABELS } from "../types";
 
@@ -101,6 +101,8 @@ export function PlayerBar({ request, audioRef, version, onIndexChange, onPlaying
     setCurrent(audio.currentTime);
   };
 
+  const skip = (delta: number) => seekTo((audioRef.current?.currentTime ?? 0) + delta);
+
   const hasPrevious = request.index > 0;
   const hasNext = request.index < request.queue.length - 1;
   const label = status === "error" ? "재생할 수 없는 파일입니다" : song.title;
@@ -142,9 +144,11 @@ export function PlayerBar({ request, audioRef, version, onIndexChange, onPlaying
     <div className="footer-player-center">
       <div className="footer-player-buttons">
         <button type="button" onClick={() => onIndexChange(request.index - 1)} disabled={!hasPrevious} aria-label="이전 곡" title="이전 곡"><SkipBack /></button>
+        <button type="button" className="footer-player-skip" onClick={() => skip(-10)} disabled={!duration} aria-label="10초 뒤로" title="10초 뒤로"><RotateCcw /><i>10</i></button>
         <button type="button" className="footer-player-play" onClick={toggle} disabled={status === "error"} aria-label={playing ? "일시정지" : "재생"} title={playing ? "일시정지" : "재생"}>
           {playing ? <Pause /> : <Play />}
         </button>
+        <button type="button" className="footer-player-skip" onClick={() => skip(10)} disabled={!duration} aria-label="10초 앞으로" title="10초 앞으로"><RotateCw /><i>10</i></button>
         <button type="button" onClick={() => onIndexChange(request.index + 1)} disabled={!hasNext} aria-label="다음 곡" title="다음 곡"><SkipForward /></button>
       </div>
       <div className="footer-player-seek">

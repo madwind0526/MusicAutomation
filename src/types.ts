@@ -327,6 +327,8 @@ export interface LibrarySong {
   serial: number;
   modifiedAt: string | null;
   size: number | null;
+  /** Play time in seconds; null when ffmpeg is missing or the file cannot be read. */
+  durationSec: number | null;
   audioUrl: string;
   /** Which track the song is (read back from its lyric): decides the YouTube channel it goes to. */
   track: SongLanguage;

@@ -426,6 +426,7 @@ export function LibraryPage({ focusStem = "", onFocusHandled, onJobsCreated, job
             ? <span className="now-playing"><span className="equalizer" aria-hidden="true"><i /><i /><i /></span>{playing ? "재생 중" : "일시정지"}</span>
             : <span>{song.dateStamp}</span>}
           <span>#{song.serial}</span>
+          {song.durationSec != null && <span className="song-card-duration" title="재생 시간">{clock(song.durationSec)}</span>}
         </div>
       </div>)}
     </div>
@@ -469,6 +470,14 @@ function DialogCover({ song, version }: { song: LibrarySong; version: number | s
     alt={`${song.title} 앨범 사진`}
     onError={() => setFailed(true)}
   />;
+}
+
+/** m:ss, with hours when a song runs an hour or more. */
+function clock(seconds: number) {
+  const total = Math.round(seconds);
+  const hours = Math.floor(total / 3600);
+  const rest = String(total % 60).padStart(2, "0");
+  return hours ? `${hours}:${String(Math.floor(total % 3600 / 60)).padStart(2, "0")}:${rest}` : `${Math.floor(total / 60)}:${rest}`;
 }
 
 function excerpt(text: string) {

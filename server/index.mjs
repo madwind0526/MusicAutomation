@@ -24,6 +24,7 @@ import { ACCOUNT_ROLES, SettingsService, accountForRole } from "./services/setti
 import { listDirectory } from "./services/browse.mjs";
 import { readDirectionPool } from "./services/direction-pool.mjs";
 import { readLibrary, deleteLibrarySong } from "./services/library.mjs";
+import { withDurations } from "./services/song-duration.mjs";
 import { YouTubeUploader, isYouTubeVideoFile } from "./services/youtube.mjs";
 import { applyAfterUpload } from "./services/after-upload.mjs";
 import { updateLibrarySong } from "./services/library-edit.mjs";
@@ -313,7 +314,9 @@ async function handleLibrary(response) {
   const { outputRoot, archiveRoot, songs: allSongs } = await readAllSongs(settings);
   const uploads = await uploadRegistry.all();
   const hidden = await hiddenSongs.all();
-  const songs = allSongs.filter((song) => !hidden.has(song.stem));
+  const shown = allSongs.filter((song) => !hidden.has(song.stem));
+  // Without ffmpeg the play time stays unknown (null) and the card simply shows none.
+  const songs = canComposeVideo ? await withDurations(shown, { ffmpeg: ffmpegPath }) : shown.map((song) => ({ ...song, durationSec: null }));
   // The audio src is a same-origin API route so the popup player does not need file:// access.
   sendJson(response, 200, {
     outputRoot,

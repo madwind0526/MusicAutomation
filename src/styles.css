@@ -2,6 +2,8 @@
    Palette, type scale and control sizing follow the AI-MusicProbe studio shell so the two
    local music tools read as the same product family. */
 
+@import url('https://fonts.googleapis.com/css2?family=Orbitron:wght@600&display=swap');
+
 :root {
   --bg: #111016;
   --sidebar: #0d0c12;
@@ -2886,6 +2888,15 @@ input[type="range"]::-webkit-slider-thumb {
   border-color: #46a58a;
 }
 
+.song-card-duration {
+  margin-left: auto;
+  color: var(--green);
+  font: 600 13px 'Orbitron', ui-monospace, monospace;
+  letter-spacing: 0.5px;
+  line-height: 1;
+  white-space: nowrap;
+}
+
 .song-card.archived .song-card-foot {
   border-top-color: #2a4a40;
 }
@@ -3180,7 +3191,7 @@ input[type="range"]::-webkit-slider-thumb {
 .footer-player {
   flex: 0 0 auto;
   display: grid;
-  grid-template-columns: minmax(180px, 1fr) minmax(280px, 2.2fr) minmax(150px, 1fr);
+  grid-template-columns: minmax(180px, 1fr) minmax(420px, 2.6fr) minmax(150px, 1fr);
   align-items: center;
   gap: 18px;
   padding: 10px 24px;
@@ -3244,12 +3255,14 @@ input[type="range"]::-webkit-slider-thumb {
 }
 
 .footer-player-center {
-  display: grid;
-  gap: 6px;
+  display: flex;
+  align-items: center;
+  gap: 14px;
   min-width: 0;
 }
 
 .footer-player-buttons {
+  flex: 0 0 auto;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -3305,8 +3318,25 @@ input[type="range"]::-webkit-slider-thumb {
 
 .footer-player-seek {
   display: flex;
+  flex: 1 1 auto;
   align-items: center;
   gap: 10px;
+  min-width: 0;
+}
+
+/* Skip buttons: the turn arrow with the seconds written inside it. */
+.footer-player .footer-player-skip {
+  position: relative;
+}
+
+.footer-player-skip i {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font: 700 7px var(--mono);
+  font-style: normal;
+  pointer-events: none;
 }
 
 .footer-player-time {

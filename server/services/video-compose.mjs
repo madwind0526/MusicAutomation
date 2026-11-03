@@ -1,12 +1,13 @@
 import { spawn } from "node:child_process";
-import { COVER_HEIGHT, COVER_WIDTH } from "./cover-art.mjs";
 
-// The picture is shown whole and centred over a blurred, enlarged copy of itself, so a photo of any
-// shape fills the 16:9 frame without stretching or black bars.
+const VIDEO_SIZE = 1024;
+
+// The picture is shown whole and centred over a blurred, enlarged copy of itself, so photos of any
+// shape fill the square frame without stretching or black bars.
 const FILTER =
   `[0:v]split=2[a][b];` +
-  `[a]scale=${COVER_WIDTH}:${COVER_HEIGHT}:force_original_aspect_ratio=increase,crop=${COVER_WIDTH}:${COVER_HEIGHT},boxblur=30:5[bg];` +
-  `[b]scale=${COVER_WIDTH}:${COVER_HEIGHT}:force_original_aspect_ratio=decrease[fg];` +
+  `[a]scale=${VIDEO_SIZE}:${VIDEO_SIZE}:force_original_aspect_ratio=increase,crop=${VIDEO_SIZE}:${VIDEO_SIZE},boxblur=30:5[bg];` +
+  `[b]scale=${VIDEO_SIZE}:${VIDEO_SIZE}:force_original_aspect_ratio=decrease[fg];` +
   `[bg][fg]overlay=(W-w)/2:(H-h)/2,format=yuv420p[v]`;
 
 export function composeArgs({ imagePath, audioPath, outputPath }) {

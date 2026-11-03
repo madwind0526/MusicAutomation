@@ -1576,7 +1576,10 @@ input[type="range"]::-webkit-slider-thumb {
   position: relative;
   display: grid;
   place-items: center;
-  height: 108px;
+  width: 100%;
+  aspect-ratio: 1;
+  height: auto;
+  flex: 0 0 auto;
   background: linear-gradient(135deg, #1d1a26, #14121a);
   border-bottom: 1px solid var(--border);
 }

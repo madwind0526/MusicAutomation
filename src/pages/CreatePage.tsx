@@ -84,7 +84,7 @@ export function CreatePage({ settings, onJobsCreated, onOpenSettings }: CreatePa
   const [format, setFormat] = useState<OutputFormat>("mp4");
   const [outputRoot, setOutputRoot] = useState(settings.outputRoot);
   const [count, setCount] = useState(1);
-  const [songLength, setSongLength] = useState<SongLength>("normal");
+  const [songLength, setSongLength] = useState<SongLength>("short");
   const [shortPercent, setShortPercent] = useState(30);
   const [uploadAfter, setUploadAfter] = useState(true);
   // Every track starts checked: one click makes the Korean, English, Japanese, Chinese and instrumental versions.

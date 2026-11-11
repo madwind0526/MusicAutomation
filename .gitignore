@@ -5,3 +5,6 @@ data/runtime/
 .env
 *.tsbuildinfo
 .playwright-mcp/
+
+# Local album reference pictures (large, personal); kept on disk only
+instruction/album-cover/

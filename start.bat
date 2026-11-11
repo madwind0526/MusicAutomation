@@ -39,3 +39,4 @@ if not exist "node_modules" (
 echo Starting Music Automation ^(API :%API_PORT%, UI :%WEB_PORT%)...
 start "Music Automation" cmd /c "npm run dev"
 echo Done. Open http://127.0.0.1:%WEB_PORT%
+start "" /min C:\Claude\open-url.bat http://127.0.0.1:%WEB_PORT%

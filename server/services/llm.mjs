@@ -175,12 +175,20 @@ export const LLM_FALLBACK_ORDER = ["claude-cli", "codex-cli", "opencode-cli", "o
  * The provider chosen in Settings is tried before the chain, so an explicit choice is never
  * bypassed; "none" means "just use the fallback chain".
  */
-export function createFallbackLlmClient(config, { onFallback, onUsed } = {}) {
+export function createFallbackLlmClient(config, { onFallback, onUsed, env = process.env } = {}) {
+  // LLM_MODEL_CODEX_CLI, LLM_MODEL_OLLAMA, ... : one model per provider, so the Settings model is not forced on all of them.
+  const fromEnv = (prefix, provider) => String(env[`${prefix}_${provider.toUpperCase().replace(/-/g, "_")}`] ?? "").trim();
   const chain = [];
-  if (config?.provider && config.provider !== "none") chain.push(config);
+  if (config?.provider && config.provider !== "none") chain.push({ ...config, model: fromEnv("LLM_MODEL", config.provider) || config.model });
   for (const provider of LLM_FALLBACK_ORDER) {
     if (chain.some((entry) => entry.provider === provider)) continue;
-    chain.push({ ...config, provider, endpoint: provider === "ollama" ? config?.endpoint : "", model: provider === "ollama" ? config?.model : "" });
+    const own = provider === "ollama";
+    chain.push({
+      ...config,
+      provider,
+      endpoint: own ? fromEnv("LLM_ENDPOINT", provider) || config?.endpoint : "",
+      model: fromEnv("LLM_MODEL", provider) || (own ? config?.model : ""),
+    });
   }
 
   // Building a client throws when the provider is not configured at all, so unusable entries are

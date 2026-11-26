@@ -1,14 +1,20 @@
-import { Clock3, Library, Music2, Settings, Sparkles } from "lucide-react";
-import type { GenerationJob, PageId } from "../types";
+import { useState } from "react";
+import { ChevronDown, Clock3, Library, Music2, Settings, Sparkles, MonitorPlay } from "lucide-react";
+import type { GenerationJob, PageId, YoutubeAccount } from "../types";
 
 interface SidebarProps {
   page: PageId;
   onPageChange: (page: PageId) => void;
   jobs: GenerationJob[];
   songyueOnline: boolean;
+  accounts: YoutubeAccount[];
+  youtubeTarget: string;
+  onYoutubeTarget: (target: string) => void;
 }
 
-export function Sidebar({ page, onPageChange, jobs, songyueOnline }: SidebarProps) {
+export function Sidebar({ page, onPageChange, jobs, songyueOnline, accounts, youtubeTarget, onYoutubeTarget }: SidebarProps) {
+  const [youtubeOpen, setYoutubeOpen] = useState(false);
+  const linked = accounts.filter((account) => account.connected);
   const active = jobs.filter((job) => !["done", "failed", "cancelled"].includes(job.status));
   const average = active.length
     ? Math.round(active.reduce((sum, job) => sum + job.progress, 0) / active.length)
@@ -33,6 +39,20 @@ export function Sidebar({ page, onPageChange, jobs, songyueOnline }: SidebarProp
             <Icon size={18} /><span>{label}</span>{count ? <em>{count}</em> : null}
           </button>
         ))}
+        <button className={`nav-item ${page === "youtube" ? "active" : ""}`} aria-expanded={youtubeOpen} onClick={() => setYoutubeOpen((open) => !open)}>
+          <MonitorPlay size={18} /><span>YouTube 현황</span><ChevronDown size={14} className={`nav-chevron ${youtubeOpen ? "open" : ""}`} />
+        </button>
+        {youtubeOpen && (
+          <div className="nav-sub">
+            {[{ id: "all", label: "전체 종합" }, ...linked.map((account) => ({ id: account.id, label: account.channelName || account.name }))].map((item) => (
+              <button key={item.id} className={`nav-item sub ${page === "youtube" && youtubeTarget === item.id ? "active" : ""}`}
+                onClick={() => { onYoutubeTarget(item.id); onPageChange("youtube"); }}>
+                <span>{item.label}</span>
+              </button>
+            ))}
+            {linked.length === 0 && <small className="nav-empty">연결된 채널이 없습니다</small>}
+          </div>
+        )}
       </nav>
 
       {active.length > 0 && (

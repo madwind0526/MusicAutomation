@@ -3869,3 +3869,58 @@ select option {
   color: inherit;
   font-size: 11.5px;
 }
+
+/* YouTube stats */
+.nav-chevron { margin-left: auto; transition: transform 0.15s; }
+.nav-chevron.open { transform: rotate(180deg); }
+.nav-sub { display: grid; gap: 2px; margin: 0 0 4px 18px; padding-left: 8px; border-left: 1px solid var(--border-soft); }
+.nav-item.sub { min-height: 34px; padding: 6px 10px; font-size: 12px; }
+.nav-empty { padding: 6px 10px; color: var(--faint); font-size: 11px; }
+.yt-page { padding: 24px 28px; display: grid; gap: 16px; align-content: start; }
+.yt-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 12px; flex-wrap: wrap; }
+.yt-range { display: flex; gap: 4px; }
+.yt-range button { padding: 6px 12px; border: 1px solid var(--border); border-radius: var(--radius); background: transparent; color: var(--muted); font-size: 12px; }
+.yt-range button.active { background: var(--accent-soft); color: #d7c2ff; border-color: #4b4065; }
+.yt-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
+.yt-tile { padding: 14px 16px; border: 1px solid var(--border); border-radius: 11px; background: var(--surface); }
+.yt-tile span { color: var(--muted); font-size: 11px; }
+.yt-tile strong { display: block; margin-top: 6px; font-size: 22px; letter-spacing: -0.5px; }
+.yt-tile small { color: var(--faint); font-size: 10.5px; }
+.yt-charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; }
+.yt-chart h3 { margin: 0 0 8px; font-size: 12.5px; color: var(--muted); font-weight: 600; }
+.yt-chart svg { width: 100%; height: 130px; display: block; }
+.yt-chart .axis { display: flex; justify-content: space-between; color: var(--faint); font-size: 10px; margin-top: 4px; }
+.yt-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.yt-table th, .yt-table td { padding: 7px 8px; text-align: right; border-bottom: 1px solid var(--border-soft); }
+.yt-table th:first-child, .yt-table td:first-child { text-align: left; }
+.yt-table th { color: var(--muted); font-weight: 600; }
+.yt-warn { padding: 12px 14px; border: 1px solid #5a4a2a; border-radius: var(--radius); background: #2a2415; color: var(--amber); font-size: 12px; line-height: 1.7; }
+.yt-warn button { margin-left: 8px; }
+.yt-cards { display: grid; gap: 12px; overflow-x: auto; padding-bottom: 6px; }
+.yt-card { display: grid; gap: 12px; align-content: start; }
+.yt-card h2 { margin: 0; font-size: 15px; }
+.yt-card .yt-charts { grid-template-columns: 1fr; }
+.yt-bar { display: grid; grid-template-columns: 90px 1fr 64px; align-items: center; gap: 8px; margin-top: 8px; font-size: 12px; }
+.yt-bar span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+.yt-bar i { height: 10px; border-radius: 5px; background: var(--border-soft); overflow: hidden; }
+.yt-bar b { display: block; height: 100%; border-radius: 5px; }
+.yt-bar em { font-style: normal; text-align: right; }
+.yt-card { min-width: 0; padding: 12px; }
+.yt-card h2 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.yt-card .yt-tiles { grid-template-columns: 1fr 1fr; gap: 8px; }
+.yt-card .yt-tile { padding: 10px; }
+.yt-card .yt-tile strong { font-size: 17px; }
+.yt-card .yt-chart { padding: 10px; }
+.yt-card .yt-chart svg { height: 90px; }
+.yt-card .yt-table { font-size: 11px; }
+.yt-card .yt-table th:nth-child(n+2), .yt-card .yt-table td:nth-child(n+2) { display: none; }
+.yt-card .yt-table th:first-child, .yt-card .yt-table td:first-child { display: table-cell; }
+.yt-card .yt-tiles { grid-template-columns: 1fr; gap: 6px; }
+.yt-card .yt-tile { display: flex; justify-content: space-between; align-items: baseline; gap: 6px; }
+.yt-card .yt-tile strong { margin: 0; font-size: 15px; }
+.yt-card .yt-tile small { display: none; }
+.yt-compare { grid-template-columns: repeat(5, minmax(170px, 1fr)); overflow-x: auto; }
+.yt-compare .yt-bar { grid-template-columns: 1fr; gap: 3px; }
+.yt-compare .yt-bar em { text-align: left; }
+.yt-table a { color: var(--sky); }
+.yt-table a:hover { text-decoration: underline; }

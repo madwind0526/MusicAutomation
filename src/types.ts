@@ -1,4 +1,4 @@
-export type PageId = "create" | "queue" | "library" | "settings";
+export type PageId = "create" | "queue" | "library" | "youtube" | "settings";
 export type SongMode = "melody" | "instrumental";
 export type OutputFormat = "wav" | "mp3" | "mp4";
 export type JobStatus = "queued" | "writing" | "generating" | "processing" | "uploading" | "done" | "failed" | "cancelled";
@@ -390,4 +390,24 @@ export interface FolderListing {
   entries: FolderEntry[];
   shortcuts: FolderShortcut[];
   error?: string;
+}
+
+export interface YoutubeDailyPoint {
+  date: string;
+  views: number;
+  minutes: number;
+  subscribers: number;
+}
+
+export interface YoutubeChannelStats {
+  accountId: string;
+  name: string;
+  /** Set when this channel could not be read; the other fields are then absent. */
+  error: string;
+  channelTitle?: string;
+  totals?: { subscribers: number | null; views: number; videos: number; minutes: number | null };
+  daily?: YoutubeDailyPoint[];
+  topVideos?: { id: string; title: string; views: number; minutes: number }[];
+  /** "scope" = linked before analytics was requested, "api-disabled" = API off in Google Cloud. */
+  analyticsError?: string;
 }

@@ -6,6 +6,7 @@ import { PlayerBar, type PlayerRequest } from "./components/PlayerBar";
 import { CreatePage } from "./pages/CreatePage";
 import { LibraryPage } from "./pages/LibraryPage";
 import { QueuePage } from "./pages/QueuePage";
+import { YoutubePage } from "./pages/YoutubePage";
 import { SettingsPage } from "./pages/SettingsPage";
 import { api } from "./api";
 import type { AppSettings, GenerationJob, HealthStatus, LibrarySong, PageId, SongLanguage, SystemStats } from "./types";
@@ -33,7 +34,7 @@ const defaultSettings: AppSettings = {
   schedule: { enabled: false, time: "20:00", count: 5 },
 };
 
-const titles: Record<PageId, string> = { create: "새 음악 만들기", queue: "작업 현황", library: "음악 보관함", settings: "설정" };
+const titles: Record<PageId, string> = { create: "새 음악 만들기", queue: "작업 현황", library: "음악 보관함", youtube: "YouTube 현황", settings: "설정" };
 
 // SongYUE2 answers one request per song and a batch of N songs runs for minutes, so the queue is
 // polled instead of pushed. 4s is short enough that the progress bar visibly moves, and the
@@ -48,6 +49,7 @@ export default function App() {
   const [settings, setSettings] = useState<AppSettings>(defaultSettings);
   const [health, setHealth] = useState<HealthStatus>({ songyue: false, llm: false });
   const [stats, setStats] = useState<SystemStats | null>(null);
+  const [youtubeTarget, setYoutubeTarget] = useState("all");
   const [notice, setNotice] = useState("");
   const [focusStem, setFocusStem] = useState("");
   // The footer player belongs to the app, not to the library page, so a song keeps playing while the page changes.
@@ -173,5 +175,5 @@ export default function App() {
     .filter((account) => account.connected && account.role)
     .map((account) => account.role as SongLanguage);
 
-  return <div className="app-shell"><Sidebar page={page} onPageChange={setPage} jobs={jobs} songyueOnline={health.songyue} /><main><Topbar title={titles[page]} health={health} stats={stats} />{page === "create" && <CreatePage settings={settings} onJobsCreated={addJobs} onOpenSettings={() => setPage("settings")} />}{page === "queue" && <QueuePage jobs={jobs} connectedRoles={connectedRoles} notice={notice} onCancel={cancelJob} onRetry={retryJob} onUpload={uploadJob} onDelete={deleteJob} onOpenFolder={openJobFolder} onPlay={playSong} onRefresh={refreshJobs} onClearFinished={clearFinishedJobs} onRetryFailed={retryFailedJobs} />}{page === "library" && <LibraryPage focusStem={focusStem} onFocusHandled={() => setFocusStem("")} onJobsCreated={addJobs} jobs={jobs} settings={settings} playingSongId={playingSongId} playing={playing} onPlaySong={playInFooter} onSongFileChanged={() => setSongFileVersion((value) => value + 1)} />}{page === "settings" && <SettingsPage settings={settings} onChange={setSettings} />}{player && <PlayerBar request={player} audioRef={audioRef} version={songFileVersion} onIndexChange={changeFooterSong} onPlayingChange={setPlaying} onClose={() => { setPlayer(null); setPlaying(false); }} />}</main><FolderPickerHost /></div>;
+  return <div className="app-shell"><Sidebar page={page} onPageChange={setPage} jobs={jobs} songyueOnline={health.songyue} accounts={settings.youtubeAccounts} youtubeTarget={youtubeTarget} onYoutubeTarget={setYoutubeTarget} /><main><Topbar title={titles[page]} health={health} stats={stats} />{page === "create" && <CreatePage settings={settings} onJobsCreated={addJobs} onOpenSettings={() => setPage("settings")} />}{page === "queue" && <QueuePage jobs={jobs} connectedRoles={connectedRoles} notice={notice} onCancel={cancelJob} onRetry={retryJob} onUpload={uploadJob} onDelete={deleteJob} onOpenFolder={openJobFolder} onPlay={playSong} onRefresh={refreshJobs} onClearFinished={clearFinishedJobs} onRetryFailed={retryFailedJobs} />}{page === "library" && <LibraryPage focusStem={focusStem} onFocusHandled={() => setFocusStem("")} onJobsCreated={addJobs} jobs={jobs} settings={settings} playingSongId={playingSongId} playing={playing} onPlaySong={playInFooter} onSongFileChanged={() => setSongFileVersion((value) => value + 1)} />}{page === "youtube" && <YoutubePage target={youtubeTarget} accounts={settings.youtubeAccounts} onOpenSettings={() => setPage("settings")} />}{page === "settings" && <SettingsPage settings={settings} onChange={setSettings} />}{player && <PlayerBar request={player} audioRef={audioRef} version={songFileVersion} onIndexChange={changeFooterSong} onPlayingChange={setPlaying} onClose={() => { setPlayer(null); setPlaying(false); }} />}</main><FolderPickerHost /></div>;
 }

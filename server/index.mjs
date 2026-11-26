@@ -38,6 +38,7 @@ import { createUploadRegistry } from "./services/upload-registry.mjs";
 import { buildRegenerationRequest, detectTrack } from "./services/regenerate.mjs";
 import { buildSongVideo, createVideoComposer, extractAudio } from "./services/song-video.mjs";
 import { createAuthorizationUrl, linkYoutubeChannel } from "./services/youtube-oauth.mjs";
+import { fetchChannelStats } from "./services/youtube-stats.mjs";
 import { createScheduler } from "./services/scheduler.mjs";
 import {
   fromClientSettings,
@@ -899,6 +900,23 @@ async function handleYoutubePlaylists(url, response) {
   sendJson(response, 200, { playlists: await youTubeUploader.listPlaylists({ account }) });
 }
 
+// accountId=all sums every linked channel; one failing channel is reported in its own entry instead of failing the page.
+async function handleYoutubeStats(url, response) {
+  const settings = await settingsService.load();
+  const wanted = url.searchParams.get("accountId") || "all";
+  const days = [7, 28, 90].includes(Number(url.searchParams.get("days"))) ? Number(url.searchParams.get("days")) : 28;
+  const accounts = settings.youtube.accounts.filter((item) => item.refreshToken && (wanted === "all" || item.id === wanted));
+  if (wanted !== "all" && !accounts.length) throw new SongYueError("연결된 채널을 찾지 못했습니다.", { code: "INVALID_REQUEST", status: 404 });
+  const channels = await Promise.all(accounts.map(async (account) => {
+    try {
+      return { ...(await fetchChannelStats({ account, uploader: youTubeUploader, days })), name: account.label || account.channelName || account.id, error: "" };
+    } catch (error) {
+      return { accountId: account.id, name: account.label || account.channelName || account.id, error: toPublicError(error).error };
+    }
+  }));
+  sendJson(response, 200, { channels });
+}
+
 async function handleAuthorize(request, response) {
   const body = await readJsonBody(request);
   if (!ACCOUNT_ROLES.includes(body.role)) {
@@ -1048,6 +1066,7 @@ const server = createServer(async (request, response) => {
     if (pathname === "/api/settings" && method === "PUT") return await handleSaveSettings(request, response);
     if (pathname === "/api/youtube/authorize" && method === "POST") return await handleAuthorize(request, response);
     if (pathname === "/api/youtube/playlists" && method === "GET") return await handleYoutubePlaylists(url, response);
+    if (pathname === "/api/youtube/stats" && method === "GET") return await handleYoutubeStats(url, response);
     if (pathname === "/api/youtube/oauth/callback") return await handleOauthCallback(url, response);
     if (/^\/api\/youtube\/accounts\/[^/]+$/.test(pathname) && method === "DELETE") {
       return await handleDeleteAccount(url, response);

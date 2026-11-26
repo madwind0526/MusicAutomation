@@ -3,7 +3,7 @@ import { SongYueError } from "../songyue/errors.mjs";
 const AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth";
 const TOKEN_URL = "https://oauth2.googleapis.com/token";
 const CHANNEL_URL = "https://www.googleapis.com/youtube/v3/channels";
-// Three scopes - no analytics, subscriber or comment access.
+// Four scopes - read-only analytics, no comment access.
 //   youtube.upload   - the resumable upload itself
 //   youtube.readonly - channels.list?mine=true rejects an upload-only token with
 //                      "insufficient authentication scopes"
@@ -14,7 +14,9 @@ const CHANNEL_URL = "https://www.googleapis.com/youtube/v3/channels";
 const UPLOAD_SCOPE = "https://www.googleapis.com/auth/youtube.upload";
 const CHANNEL_SCOPE = "https://www.googleapis.com/auth/youtube.readonly";
 const PLAYLIST_SCOPE = "https://www.googleapis.com/auth/youtube.force-ssl";
-const REQUESTED_SCOPES = [UPLOAD_SCOPE, CHANNEL_SCOPE, PLAYLIST_SCOPE].join(" ");
+//   yt-analytics.readonly - the per-day views / watch time / subscriber series of the stats page
+const ANALYTICS_SCOPE = "https://www.googleapis.com/auth/yt-analytics.readonly";
+const REQUESTED_SCOPES = [UPLOAD_SCOPE, CHANNEL_SCOPE, PLAYLIST_SCOPE, ANALYTICS_SCOPE].join(" ");
 
 function oauthError(label) {
   return (response, body) => {
